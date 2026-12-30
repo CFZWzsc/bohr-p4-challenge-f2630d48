@@ -1,0 +1,13 @@
+{
+  "allowed_operations": [
+    "glossary_verbatim_translation",
+    "scientific_symbol_normalization",
+    "draft_annotation_removal",
+    "label_collision_repulsion"
+  ],
+  "forbidden_operations": [
+    "fabricate_unverified_translations",
+    "modify_layer_geometry_or_arrows",
+    "drop_scientific_qualifiers"
+  ]
+}

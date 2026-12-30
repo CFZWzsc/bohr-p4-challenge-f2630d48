@@ -1,0 +1,80 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "AcademicFigureLabelAudit",
+  "description": "Structured verification schema for /app/output/labels_check.json emitted by academic-figure-typesetter.",
+  "type": "object",
+  "required": [
+    "case_id",
+    "target_language",
+    "method_used",
+    "font_rules_applied",
+    "items",
+    "summary",
+    "uncertainties"
+  ],
+  "properties": {
+    "case_id": {"type": "string"},
+    "target_language": {"type": "string", "enum": ["en", "zh", "bilingual"]},
+    "edit_scope": {
+      "type": "string",
+      "enum": ["localized_text_edit", "full_glossary_conversion", "vector_svg_revision", "structured_label_sheet", "insufficient_input"]
+    },
+    "method_used": {
+      "type": "string",
+      "enum": [
+        "native_image_edit",
+        "native_image_edit_locked",
+        "native_image_edit_hybrid_patch",
+        "offline_baseline_typeset",
+        "surgical_svg_typeset",
+        "label_sheet_render",
+        "insufficient_input"
+      ]
+    },
+    "font_rules_applied": {
+      "type": "object",
+      "properties": {
+        "cjk_family": {"type": "string"},
+        "latin_family": {"type": "string"},
+        "math_family": {"type": "string"},
+        "min_font_px": {"type": "number"},
+        "min_body_pt": {"type": "number"},
+        "line_spacing": {"type": "number"}
+      }
+    },
+    "items": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "required": ["id", "object", "before", "after", "action", "status"],
+        "properties": {
+          "id": {"type": "string"},
+          "object": {"type": "string"},
+          "before": {"type": "string"},
+          "after": {"type": "string"},
+          "action": {"type": "string", "enum": ["corrected", "translated", "deleted", "wrapped", "kept"]},
+          "status": {"type": "string", "enum": ["verified", "needs_review"]},
+          "bbox": {
+            "description": "Local [x0, y0, x1, y1] pixel box or null for canvas-wide kept regions (never [0,0,W,H] for kept items).",
+            "type": ["array", "null"]
+          },
+          "scope": {"type": ["string", "null"]},
+          "rule": {"type": "string"},
+          "wcag_contrast": {"type": ["number", "null"]},
+          "font_size_px": {"type": ["number", "null"]},
+          "italics_applied": {"type": "boolean"}
+        }
+      }
+    },
+    "summary": {
+      "type": "object",
+      "required": ["total", "corrected", "translated", "deleted", "wrapped", "kept", "needs_review"]
+    },
+    "visual_audit": {"type": "object"},
+    "vector_audit": {"type": "object"},
+    "typography_audit": {"type": "object"},
+    "glossary_audit": {"type": "object"},
+    "ocr_audit": {"type": "object"},
+    "uncertainties": {"type": "array", "items": {"type": "string"}}
+  }
+}

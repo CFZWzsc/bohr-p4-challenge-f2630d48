@@ -1,0 +1,63 @@
+schema_version: "3.0"
+skill:
+  name: academic-figure-typesetter
+  track: scientific-graphics
+  primary_language: zh
+  edition: cleanroom-bilingual-studio
+workspace_layout:
+  case_manifest: /input/case.json
+  task_markdown: /input/task.md
+  source_raster: /input/original.png
+  scratch_dir: /app/work
+  deliverable_dir: /app/output
+  summary_manifest: /app/output/result.json
+  max_result_bytes: 18000
+  path_contract_target_bytes: 7400
+execution_entrypoints:
+  main_cli: /skills/weekly-skill/scripts/figtype_cli.py
+  subcommands:
+    - analyze
+    - polish
+    - lock
+    - typeset
+    - finalize
+    - safe
+pipeline_modes:
+  raster_primary: container_native_image_edit_with_visual_ocr_qa
+  raster_region_lock: alignment_safe_feathered_mask_composite
+  raster_offline_fallback: supersampled_baseline_multiscript_inpaint
+  vector_primary: surgical_svg_text_edit_with_aabb_repulsion
+deliverable_standards:
+  raster_format: PNG
+  raster_mode: RGB
+  canvas_backdrop: "#FFFFFF"
+  min_dpi: 300
+  pdf_fonttype: 42
+  min_wcag_contrast: 4.5
+  min_body_pt: 7.0
+  min_stroke_pt: 0.5
+  svg_raster_chain:
+    - cairosvg
+    - fitz
+    - rsvg-convert
+    - pillow_vector_renderer
+optional_dependencies:
+  python_packages:
+    - Pillow
+    - numpy
+    - matplotlib
+    - PyYAML
+    - cairosvg
+    - PyMuPDF
+    - rapidocr_onnxruntime
+    - pytesseract
+  system_binaries:
+    - fc-list
+    - rsvg-convert
+    - tesseract
+guardrails:
+  - "纯 UTF-8 文本技能包，零二进制资产、零字节码缓存、零凭证字面量"
+  - "英文目标图受硬锁保护，不因中文题面将图内标签译为中文"
+  - "术语映射严格按输入词表逐条落实，完整保留科学限定语、小数与上下标"
+  - "严禁将 ANTIGRAVITY_* 或 *_DIR / *_PATH 环境变量误识为生图接口密钥"
+  - "缺失原始图稿与标签输入时以退出码 0 如实报告 insufficient_input"

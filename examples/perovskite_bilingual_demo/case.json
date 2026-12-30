@@ -1,0 +1,17 @@
+{
+  "case_id": "demo-perovskite-tandem-zh-01",
+  "title": "钙钛矿-硅叠层太阳能电池能带与载流子传输示意图双语排版演示",
+  "task_file": "task.md",
+  "input_files": [
+    {"path": "tandem_band_diagram.svg"},
+    {"path": "font_rules.json"},
+    {"path": "terms.json"},
+    {"path": "capability_scope.json"},
+    {"path": "task.md"}
+  ],
+  "output_contract": {
+    "figure": {"type": "path", "required": true, "value": "figure.png"},
+    "labels_check": {"type": "path", "required": true, "value": "labels_check.json"},
+    "editable_svg": {"type": "path", "required": false, "value": "figure.svg"}
+  }
+}

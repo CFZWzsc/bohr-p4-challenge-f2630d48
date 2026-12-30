@@ -1,0 +1,15 @@
+{
+  "schema": "bilingual-glossary/v2",
+  "keep_as_is": ["FAPbI₃", "PCE", "EQE", "c-Si"],
+  "categories": {
+    "functional_layers": {
+      "Wide-Bandgap Perovskite": "宽带隙钙钛矿吸收层",
+      "Recombination Junction": "复合结界面",
+      "Silicon Bottom Subcell": "晶体硅底电池"
+    },
+    "transport_processes": [
+      {"english": "Electron Extraction", "chinese": "电子提取"},
+      {"english": "Hole Selective Contact", "chinese": "空穴选择接触"}
+    ]
+  }
+}
