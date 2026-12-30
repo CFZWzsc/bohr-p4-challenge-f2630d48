@@ -11,6 +11,8 @@ from typing import Any, Dict, Iterator, List, NamedTuple, Optional, Tuple
 
 RESULT_HARD_LIMIT_BYTES = 18000
 PATH_CONTRACT_TARGET_BYTES = 7400
+BRIEF_HARD_LIMIT_BYTES = 4500
+OVERLAY_SOFT_LIMIT_BYTES = 2500
 
 HAN_GLYPH_RX = re.compile(r"[\u4e00-\u9fff]")
 CJK_BLOCK_RX = re.compile(r"[\u3400-\u4dbf\u4e00-\u9fff\u3000-\u303f\uff00-\uffef]")
@@ -426,6 +428,7 @@ class CaseContext:
     warnings: List[str] = field(default_factory=list)
     rect_probes: List[Dict[str, Any]] = field(default_factory=list)
     ocr_probe: Dict[str, Any] = field(default_factory=dict)
+    input_topology: str = "explicit_file"
 
     @property
     def is_vector_workflow(self) -> bool:

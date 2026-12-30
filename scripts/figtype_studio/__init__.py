@@ -16,6 +16,14 @@ from .schema_models import (
     TermEntry,
     WorkflowChannel,
 )
+from .auto_planner import (
+    DeterministicTypographyPlanner,
+    InputTopologyResolver,
+    OverlayMergeCoordinator,
+    OverlayOutcome,
+    PlannedBundle,
+    merge_items_preserving_turn1,
+)
 from .intake_scanner import CaseIntakeEngine
 from .typeface_metrics import (
     AabbRepulsionSolver,
@@ -41,12 +49,17 @@ __all__ = [
     "ContractSlot",
     "DeliverableFinalizer",
     "DeliveryStatus",
+    "DeterministicTypographyPlanner",
     "EditVerb",
     "FontRegistry",
     "GlossaryPack",
+    "InputTopologyResolver",
     "JournalHierarchyChecker",
     "LanguageMode",
     "NativeImageInspector",
+    "OverlayMergeCoordinator",
+    "OverlayOutcome",
+    "PlannedBundle",
     "RasterTypesetEngine",
     "RectBox",
     "RegionCompositeLocker",
@@ -57,4 +70,5 @@ __all__ = [
     "TermEntry",
     "VectorSvgTypesetter",
     "WorkflowChannel",
+    "merge_items_preserving_turn1",
 ]

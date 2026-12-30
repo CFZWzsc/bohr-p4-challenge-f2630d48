@@ -20,6 +20,7 @@ try:
 except ImportError:  # pragma: no cover
     _yaml = None  # type: ignore
 
+from .auto_planner import InputTopologyResolver
 from .schema_models import (
     CaseContext,
     ContractShape,
@@ -583,13 +584,14 @@ class CaseIntakeEngine:
             "suggested_font_px": est_px,
         }
 
-    def load(self, case_arg: Path) -> CaseContext:
-        if case_arg.is_dir():
-            in_dir = case_arg
-            cfile = in_dir / "case.json"
+    def load(self, case_arg: Optional[Path] = None) -> CaseContext:
+        resolved, topology = InputTopologyResolver.resolve(case_arg)
+        if resolved.is_dir():
+            in_dir = resolved
+            cfile = in_dir / ("input.json" if (in_dir / "input.json").is_file() and not (in_dir / "case.json").is_file() else "case.json")
         else:
-            in_dir = case_arg.parent
-            cfile = case_arg
+            in_dir = resolved.parent
+            cfile = resolved
 
         raw_case, case_err = safe_read_json(cfile)
         warnings: List[str] = [f"case_json:{case_err}"] if case_err else []
@@ -731,6 +733,7 @@ class CaseIntakeEngine:
             warnings=warnings,
             rect_probes=rect_probes,
             ocr_probe=ocr_probe,
+            input_topology=topology,
         )
 
     def render_prompt_blueprint(self, ctx: CaseContext, font_summary: Dict[str, Any]) -> str:
@@ -780,7 +783,7 @@ class CaseIntakeEngine:
         ])
         return "\n".join(sections)
 
-    def analyze_to_work(self, case_arg: Path, work_dir: Path, font_summary: Dict[str, Any]) -> Dict[str, Any]:
+    def analyze_to_work(self, case_arg: Optional[Path], work_dir: Path, font_summary: Dict[str, Any]) -> Dict[str, Any]:
         work_dir.mkdir(parents=True, exist_ok=True)
         ctx = self.load(case_arg)
         bp_text = self.render_prompt_blueprint(ctx, font_summary)
@@ -790,6 +793,7 @@ class CaseIntakeEngine:
         manifest = {
             "case_id": ctx.case_id,
             "title": ctx.title,
+            "input_topology": ctx.input_topology,
             "channel": ctx.channel.value,
             "edit_scope": ctx.edit_scope,
             "target_language": ctx.language.value,

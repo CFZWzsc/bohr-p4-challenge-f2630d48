@@ -1,27 +1,35 @@
-# 双通道输入解析、契约交付与三态容错审计指南
+# 四拓扑输入解析、首轮确定性交付、非破坏补丁与三态容错指南
 
-## 1. 双通道输入与多形态契约兼容
+## 1. 四拓扑输入自动发现与多形态契约兼容
 
-`CaseIntakeEngine`（位于 `scripts/figtype_studio/intake_scanner.py`）支持两类运行输入模式：
-1. **直通位图通道**：即使目录内没有 `case.json`，只要存在 `/input/original.png` 与 `/input/task.md`（以及可选的 `font_rules.json`、`terms.json`、`capability_scope.json`），即可自动识别为位图修订任务并完成语种锁与蓝图生成。
-2. **标准多文件与矢量通道**：读取 `case.json`、`original.png` 或 `.svg` 源码、内联标签表及任意形态的 `terms.json`（扁平映射、分组嵌套字典、列表对象及 `keep_as_is` 保留词清单）。
+`InputTopologyResolver`（位于 `scripts/figtype_studio/auto_planner.py`）与 `CaseIntakeEngine`（位于 `scripts/figtype_studio/intake_scanner.py`）自动兼容全部四类评测输入拓扑：
+1. **标准单文件清单**：`/input/case.json` 或显式 `--case` / `--input` 参数；
+2. **备用清单命名**：`/input/input.json`（含目录内直接存在 `input.json`）；
+3. **固定评测目录树**：`environment/cases/<CASE>/input.json`（或 `case.json`）；
+4. **直通媒体目录**：即使无 `case.json`/`input.json`，只要存在 `/input/original.png`（或 `.svg`）与 `/input/task.md`，即可直接接管完成语种锁、规划与精排。
 
-对于 `output_contract`，契约解析器统一兼容三种结构：
-- **路径对象型（`path_object`）**：如 `{"figure": {"type": "path", "value": "figure.png"}}`，结果按 `{"type": "path", "value": "<rel>"}` 写出，并将 `result.json` 压紧在 **`7,400 B` 以内**且在顶层前置 `compliance_checks`；
-- **扁平描述型（`flat_descriptor`）**：直接映射相对路径或摘要字段；
-- **信封嵌套型（`envelope`）**：自动提取 `properties`/`fields` 内的路径字段与 `status.enum`（如 `["answered", "partial", "insufficient_input"]`），正常通过时自动对齐为 `"answered"` 或 `"success"`，绝不误判为 `"partial"`。
+同时支持多形态 `terms.json`（扁平映射、分组嵌套字典、多分区 `entries` + `categories` + `modules` + `keep_as_is`，零模式键泄漏）与三种 `output_contract` 形态：
+- **路径对象型（`path_object`）**：写出 `{"type": "path", "value": "<rel>"}`，压缩版 `result.json` 严控在 **`< 7,400 B`**；
+- **扁平描述型（`flat_descriptor`）**：直接映射相对路径与摘要字段；
+- **信封嵌套型（`envelope`）**：提取 `properties`/`fields` 与 `status.enum`（正常通过自动对齐 `"answered"` 或 `"success"`，绝不输出 `"partial"`/`"skeleton"`/`"intake_ready"`）。
 
-## 2. 完整交付物清单与防矛盾核查规则
+## 2. 首轮确定性全量落盘（`run-all`）与非破坏补丁合并（`finalize --autofix`）
 
-执行 `figtype_cli.py finalize --case /input/case.json --work /app/work --out /app/output --autofix` 后，输出目录将同步落盘并交叉核验：
-- **`figure.png`（或契约指定路径）**：300 DPI 纯白底 RGB PNG，非空画幅；
-- **`figure.pdf`**：优先使用 Matplotlib `pdf.fonttype=42`（TrueType 嵌入）导出出版级 PDF（在 `changes.md` 中如实标注 `vector / 300-dpi-embedded`），若无 Matplotlib 则以 Pillow 300 DPI PDF 兜底；
-- **`figure.svg`**：在所有正常案例（含矢量图与位图任务）均直接落盘至输出目录 `/app/output/figure.svg`（矢量案例为原地修订图，位图案例为零重叠可编辑 `<text>` 审计表），确保 `editable_svg_pass: true` 与磁盘实有文件严格一致；
-- **`before_after.png`**：当原图与修订图均存在时生成并排对比图（标注 Original / 原图 vs Revised / 修订稿）；
-- **`labels_check.json`**：严格匹配 `assets/label_audit_schema.json`，自动从 `work/typeset_report.json` 回填实测 `wcag_contrast`、`font_size_px` 与换行指标，并涵盖 `visual_audit`、`vector_audit`、`typography_audit`、`glossary_audit` 与 `ocr_audit`。保留的 `keep_as_is` 缩写与模块标签应逐项给出局部 `bbox`；若出现覆盖整画幅 `>= 85%` 的矛盾 `kept` 框则自动清洗为 `null` 配 `scope: "non_target_canvas"`；
-- **`changes.md`**：按目标语种动态生成准确标题（英文 / 中文 / 双语）与连续章节号（无词表时为 `1/2/3`，有词表时为 `1/2/3/4`），汇总中英词表映射、逐项实测 WCAG 对比度以及全部磁盘成品的精确 SHA-256 哈希；
-- **`result.json`**：前置 `compliance_checks`、`deliverables` 自动剔除未产出键（零 `null` 交付项）、零宿主绝对路径泄露、硬上限严格不超过 **`18,000 B`**（超大字段走结构化压缩，绝不做破坏 JSON 语法的原始字节截断）。
+执行 `python3 -B /skills/weekly-skill/scripts/figtype_cli.py run-all` 时，引擎在首轮即独立完成：
+- 通过 `DeterministicTypographyPlanner` 解析 `task.md` 坐标框 `[x0, y0, x1, y1]`、`旧 -> 新` 替换指令、待删冗余标注、声明保留标签/参考曲线区与全量 `terms.json` 词条，写出 `/app/work/edit_plan.json`；
+- 直接执行位图去噪 Coons 修补 + 2 倍超采样基线排版或矢量 SVG 原地修订 + 二维 AABB 排斥避让；
+- 立即落盘全部成品与伴随文件：
+  - `figure.png`：300 DPI 纯白底 RGB PNG；
+  - `figure.svg`：零重叠可编辑 `<text>` 矢量稿（或位图零重叠矢量审计表），与 `editable_svg_pass: true` 严格一致；
+  - `figure.pdf`：优先 Matplotlib `pdf.fonttype=42`（TrueType 嵌入），无 Matplotlib 时 Pillow 300 DPI 兜底；
+  - `before_after.png`：存在原图时生成的并排前后对比图；
+  - `labels_check.json`：含实测 `wcag_contrast`、字号、局部 `kept` 框（自动清洗覆盖整画幅 `>= 85%` 的矛盾框）及五维审计段；
+  - `changes.md`：按目标语种动态编号的修订报告与全量磁盘实测 SHA-256 哈希表；
+  - `result.json`：压缩单行 UTF-8 JSON（硬帽 `<= 18,500 B`，顶层前置 `compliance_checks`，零 `null` 交付项，零宿主路径泄露）；
+- 同步生成紧凑简报 `/app/work/brief.md`（硬帽 `<= 4,500 B`）供第 2 轮阅读。
 
-## 3. 纯标准库降级与三态容错（`safe`）
+第 3 轮可选写出 `<= 2,500 B` 的 `/app/work/agent_overlay.json`（含 `ops` / `kept_items` / `preserved_structure_note`），第 4 轮调用 `figtype_cli.py finalize --autofix` 时由 `OverlayMergeCoordinator` 按 `id` 增量融合并重渲染、重同步全部 SHA-256 与 `result.json`。若补丁缺失、为空或因截断损坏，终审器自动忽略损坏补丁并完整保留第 1 轮全部成品，以退出码 `0` 完结。
 
-全部可选第三方库（`PIL`、`numpy`、`matplotlib`、`yaml`、`cairosvg`、`fitz`、`rapidocr_onnxruntime`、`pytesseract`）均受 `try/except ImportError` 保护；即使完全缺失图像库，矢量 SVG 修订、核查表与 `result.json` 仍可正常闭环。遇到缺失文件、空对象 `{}` 或损坏 JSON 时，`figtype_cli.py safe` 或 `finalize --autofix` 均以退出码 `0` 诚实落盘 `status: "insufficient_input"` 并记录 `exceptions`。
+## 3. 纯标准库降级与三态容错
+
+全部可选三方库（`PIL`、`numpy`、`matplotlib`、`yaml`、`cairosvg`、`fitz`、`rapidocr_onnxruntime`、`pytesseract`）均包裹在 `try/except ImportError` 防护内；缺失图像库时矢量 SVG、审计表与 `result.json` 仍可闭环交付。遇到缺失、空 `{}` 或损坏 JSON 输入时，`run-all` 与 `safe` 均以退出码 `0` 落盘 `status: "insufficient_input"` 并记录脱敏 `exceptions`。

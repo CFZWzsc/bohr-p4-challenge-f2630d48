@@ -14,6 +14,7 @@ except ImportError:  # pragma: no cover
     ImageChops = None  # type: ignore
     ImageDraw = None  # type: ignore
 
+from .auto_planner import OverlayMergeCoordinator
 from .figure_pipeline import CompanionArtifactBuilder, NativeImageInspector, flatten_rgb_white
 from .intake_scanner import OcrBackendAdapter
 from .schema_models import (
@@ -80,8 +81,8 @@ class ContractResultPacker:
             s = json.dumps(doc, ensure_ascii=False, separators=(",", ":")) if tight else json.dumps(doc, ensure_ascii=False, indent=2)
             return len((s + "\n").encode("utf-8"))
 
-        if _sz(False) <= limit_bytes:
-            return doc, _sz(False), False
+        if _sz(True) <= limit_bytes:
+            return doc, _sz(True), True
 
         ver = doc.get("verification")
         if isinstance(ver, dict):
@@ -101,14 +102,13 @@ class ContractResultPacker:
                 if len(json.dumps(v, ensure_ascii=False).encode("utf-8")) > 2400:
                     doc[k] = {"summary": "compressed_section", "keys_count": len(v)}
 
-        if _sz(False) <= limit_bytes:
-            return doc, _sz(False), False
         if _sz(True) <= limit_bytes:
             return doc, _sz(True), True
 
         if isinstance(doc.get("summary"), str) and len(doc["summary"]) > 280:
             doc["summary"] = doc["summary"][:260] + "..."
-        doc.pop("deliverables", None)
+        if _sz(True) > limit_bytes:
+            doc.pop("deliverables", None)
         return doc, _sz(True), True
 
 
@@ -199,7 +199,11 @@ class DeliverableFinalizer:
         }
 
     @staticmethod
-    def _normalize_items(raw_items: Any, canvas_wh: Tuple[int, int]) -> List[Dict[str, Any]]:
+    def _normalize_items(
+        raw_items: Any,
+        canvas_wh: Tuple[int, int],
+        language: LanguageMode = LanguageMode.EN,
+    ) -> List[Dict[str, Any]]:
         if not isinstance(raw_items, list):
             return []
         cw, ch = canvas_wh
@@ -209,7 +213,15 @@ class DeliverableFinalizer:
                 continue
             verb = EditVerb.normalize(row.get("action") or "corrected")
             bf, af = str(row.get("before") or row.get("original") or ""), str(row.get("after") or row.get("updated") or "")
-            if verb == EditVerb.CORRECTED and ("\n" in af) and ("\n" not in bf):
+            if (
+                language in (LanguageMode.ZH, LanguageMode.BILINGUAL)
+                and verb == EditVerb.CORRECTED
+                and (not HAN_GLYPH_RX.search(bf))
+                and any(c.isascii() and c.isalpha() for c in bf)
+                and bool(HAN_GLYPH_RX.search(af))
+            ):
+                verb = EditVerb.TRANSLATED
+            elif verb == EditVerb.CORRECTED and ("\n" in af) and ("\n" not in bf):
                 verb = EditVerb.WRAPPED
 
             bbox = row.get("bbox") if isinstance(row.get("bbox"), list) and len(row.get("bbox")) == 4 else None
@@ -220,12 +232,18 @@ class DeliverableFinalizer:
                     bbox = None
                     scope = scope or "non_target_canvas"
 
+            raw_obj = str(row.get("object") or row.get("region") or row.get("location") or f"label_{idx:02d}")
+            clean_obj = raw_obj.strip().strip("`\"'“”‘’").strip() or f"label_{idx:02d}"
+            raw_rule = str(row.get("rule") or verb.value)
+            if verb == EditVerb.TRANSLATED and raw_rule in ("corrected", "replace", "translated"):
+                raw_rule = "term_verbatim"
+
             rec: Dict[str, Any] = {
                 "id": str(row.get("id") or f"L{idx:02d}"),
-                "object": str(row.get("object") or row.get("region") or row.get("location") or f"label_{idx:02d}"),
+                "object": clean_obj,
                 "before": bf, "after": af, "action": verb.value,
                 "status": str(row.get("status") or "verified"),
-                "bbox": bbox, "rule": str(row.get("rule") or verb.value),
+                "bbox": bbox, "rule": raw_rule,
             }
             if scope is not None:
                 rec["scope"] = str(scope)
@@ -233,7 +251,7 @@ class DeliverableFinalizer:
                 if row.get(opt) is not None:
                     rec[opt] = row[opt]
             cleaned.append(rec)
-        return cleaned
+        return OverlayMergeCoordinator.prune_superseded_glossary_items(cleaned)
 
     @staticmethod
     def _merge_typeset_telemetry(items: List[Dict[str, Any]], report_obj: Any) -> None:
@@ -428,7 +446,7 @@ class DeliverableFinalizer:
         self._check_raster_stage(ctx, fig_path, svg_out, method_used, autofix, state)
 
         raw_list = next((prior.get(k) for k in ("items", "edits", "labels", "checks", "changes", "entries") if prior.get(k)), [])
-        items = self._normalize_items(raw_list, state.canvas_wh)
+        items = self._normalize_items(raw_list, state.canvas_wh, language=ctx.language)
         if not ts_err:
             self._merge_typeset_telemetry(items, typeset_rep)
 

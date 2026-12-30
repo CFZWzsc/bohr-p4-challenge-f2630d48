@@ -1,11 +1,11 @@
-"""Modular 19-case verification suite for academic-figure-typesetter."""
+"""Modular 26-case verification suite for academic-figure-typesetter (Turn-1 Harbor-strict)."""
 from __future__ import annotations
 
 import json
 import os
 import tempfile
 from pathlib import Path
-from typing import Any, Callable, Dict, List
+from typing import Any, Callable, Dict, List, Optional
 
 try:
     from PIL import Image, ImageDraw  # type: ignore
@@ -17,9 +17,12 @@ from . import audit_deliverables as _aud_mod
 from . import figure_pipeline as _fig_mod
 from . import svg_vector_engine as _svg_mod
 from .audit_deliverables import DeliverableFinalizer
+from .auto_planner import InputTopologyResolver
 from .figure_pipeline import NativeImageInspector, RasterTypesetEngine, RegionCompositeLocker
 from .intake_scanner import CaseIntakeEngine
 from .schema_models import (
+    BRIEF_HARD_LIMIT_BYTES,
+    HAN_GLYPH_RX,
     LanguageMode,
     PATH_CONTRACT_TARGET_BYTES,
     RESULT_HARD_LIMIT_BYTES,
@@ -34,12 +37,25 @@ from .schema_models import (
 from .svg_vector_engine import VectorSvgTypesetter
 from .typeface_metrics import FontRegistry, ScientificLineBreaker
 
+_ANCHOR_RESULT_KEYS = frozenset({
+    "case_id", "status", "case_status", "target_language", "method_used",
+    "summary", "figure", "labels_check", "editable_svg", "deliverables",
+    "verification", "uncertainties",
+})
+
 
 class VerificationSuite:
-    """Self-contained OOP test runner exercising every core typography, SVG, QA, and stress invariant."""
+    """Self-contained OOP test runner exercising every core typography, SVG, Turn-1, overlay, and stress invariant."""
 
-    def __init__(self, safe_runner: Callable[[Path, Path], int]) -> None:
+    def __init__(
+        self,
+        safe_runner: Callable[[Path, Path], int],
+        turn1_runner: Optional[Callable[[Optional[Path], Path, Path], Dict[str, Any]]] = None,
+        finalize_runner: Optional[Callable[[Optional[Path], Path, Path, Optional[Path]], Dict[str, Any]]] = None,
+    ) -> None:
         self.safe_runner = safe_runner
+        self.turn1_runner = turn1_runner
+        self.finalize_runner = finalize_runner
         self.intake = CaseIntakeEngine()
         self.fonts = FontRegistry({"cjk_font": "Noto Sans CJK SC", "latin_font": "DejaVu Sans"})
         self.raster = RasterTypesetEngine(self.fonts)
@@ -377,6 +393,328 @@ class VerificationSuite:
         ok = rep["ok"] and chk["editable_svg_pass"] and chk["overlap_pairs"] == 0 and bands >= 4
         return {"pass": ok, "overlaps": chk["overlap_pairs"], "ink_bands": bands}
 
+    def t20_turn1_run_all_raster_standalone(self, root: Path) -> Dict[str, Any]:
+        if self.turn1_runner is None:
+            return {"pass": False, "error": "no_turn1_runner"}
+        d, w, o = root / "t20_in", root / "t20_w", root / "t20_o"
+        d.mkdir()
+        self._build_fixture_png(d / "original.png")
+        write_utf8_json(d / "font_rules.json", {"target_language": "en", "latin_font": "DejaVu Sans, Arial", "min_size": 10, "line_spacing": 1.25})
+        write_utf8_text(
+            d / "task.md",
+            "# 局部文字修订（严格保持全图英文）\n\n"
+            "请基于 `/input/original.png` 完成以下修订，严禁译成中文，保留 `Validated Readout` 与底部参考曲线不变：\n"
+            "1. 顶部横幅 `[55, 22, 760, 118]` 改为清晰两行加粗左对齐排版：`Perovskite Photophysics Pipeline\\nfor Tandem Carrier Kinetics`。\n"
+            "2. 左侧卡片 `[90, 190, 445, 255]` 将 `MAPs Kinetics` 修正为 `MMPs Kinetics`。\n"
+            "3. 中间卡片 `[540, 190, 940, 255]` 将 `dG = -14.8, p=0.05, 85C` 规范为 `ΔG = -14.8, p = 0.05, 85 °C, 1640 cm⁻¹`。\n"
+            "4. 右侧卡片下方 `[1030, 190, 1280, 255]` 冗余红字 `Cutoff > 50%` 彻底擦除。\n",
+        )
+        write_utf8_json(d / "case.json", {
+            "case_id": "T20-TURN1-RASTER",
+            "title": "Turn-1 Standalone Raster Edit",
+            "task_file": "/input/task.md",
+            "output_contract": {
+                "figure": {"type": "path", "required": True, "value": "figure.png"},
+                "labels_check": {"type": "path", "required": True, "value": "labels_check.json"},
+            },
+        })
+        rep = self.turn1_runner(d / "case.json", w, o)
+        self._t20_paths = (d / "case.json", w, o)
+        res_raw = (o / "result.json").read_text(encoding="utf-8")
+        res = json.loads(res_raw)
+        lchk = json.loads((o / "labels_check.json").read_text(encoding="utf-8"))
+        chg = (o / "changes.md").read_text(encoding="utf-8")
+        brief_b = (w / "brief.md").stat().st_size if (w / "brief.md").is_file() else 99999
+        svg_chk = VectorSvgTypesetter.inspect_svg_geometry(o / "figure.svg")
+        missing_anchor = sorted(_ANCHOR_RESULT_KEYS - set(res.keys()))
+        minified = len(res_raw.strip().splitlines()) == 1
+        kept_ids = [it["id"] for it in lchk["items"] if it.get("action") == "kept"]
+        ok = (
+            rep.get("ok") is True and rep.get("turn1_complete") is True
+            and res.get("status") == "success" and not missing_anchor and minified
+            and 1 <= len(res_raw.encode("utf-8")) < PATH_CONTRACT_TARGET_BYTES
+            and (o / "figure.png").is_file() and (o / "figure.svg").is_file()
+            and (o / "figure.pdf").is_file() and (o / "before_after.png").is_file()
+            and compute_sha256(o / "figure.png") in chg
+            and svg_chk["editable_svg_pass"] and svg_chk["overlap_pairs"] == 0
+            and len(lchk["items"]) >= 5 and len(kept_ids) >= 1
+            and brief_b <= BRIEF_HARD_LIMIT_BYTES
+        )
+        return {"pass": ok, "res_bytes": len(res_raw.encode("utf-8")), "brief_bytes": brief_b, "items": len(lchk["items"])}
+
+    def t21_turn1_run_all_svg_bilingual_standalone(self, root: Path) -> Dict[str, Any]:
+        if self.turn1_runner is None:
+            return {"pass": False, "error": "no_turn1_runner"}
+        d, w, o = root / "t21_in", root / "t21_w", root / "t21_o"
+        d.mkdir()
+        write_utf8_text(
+            d / "diagram.svg",
+            '<?xml version="1.0" encoding="UTF-8"?>\n'
+            '<svg xmlns="http://www.w3.org/2000/svg" width="960" height="400" viewBox="0 0 960 400">'
+            '<rect x="0" y="0" width="960" height="400" fill="#FFFFFF"/>'
+            '<text id="t_hdr" x="480" y="42" text-anchor="middle" font-size="20" font-weight="bold" fill="#141C28">FAPbI₃ Tandem Architecture</text>'
+            '<text id="t_a" x="220" y="150" text-anchor="middle" font-size="17" fill="#141C28">Wide-Bandgap Perovskite</text>'
+            '<text id="t_b" x="220" y="164" text-anchor="middle" font-size="16" fill="#141C28">Electron Extraction</text>'
+            '<text id="t_f" x="480" y="290" text-anchor="middle" font-size="16" fill="#141C28">dG = -14.8, 85C, 1640 cm-1, p=0.05</text>'
+            '<text id="t_del" x="780" y="290" text-anchor="middle" font-size="15" fill="#A93226">Draft cutoff &lt; 18%</text>'
+            '</svg>',
+        )
+        write_utf8_json(d / "terms.json", {
+            "keep_as_is": ["FAPbI₃", "PCE"],
+            "categories": {"layers": {"Wide-Bandgap Perovskite": "宽带隙钙钛矿吸收层", "Electron Extraction": "电子提取"}},
+        })
+        write_utf8_json(d / "font_rules.json", {"target_language": "zh", "min_size": 10, "line_spacing": 1.25})
+        write_utf8_text(
+            d / "task.md",
+            "1. 按 `terms.json` 将模块标签转为规范简体中文，保持 `FAPbI₃`、`PCE` 原样。\n"
+            "2. 将 `dG = -14.8, 85C, 1640 cm-1, p=0.05` 规范为 `ΔG = -14.8 kJ·mol⁻¹, 85 °C, 1640 cm⁻¹, p = 0.05`。\n"
+            "3. 删除冗余标注 `Draft cutoff < 18%`。\n",
+        )
+        write_utf8_json(d / "case.json", {
+            "case_id": "T21-TURN1-SVG",
+            "output_contract": {
+                "figure": {"type": "path", "required": True, "value": "figure.png"},
+                "labels_check": {"type": "path", "required": True, "value": "labels_check.json"},
+                "editable_svg": {"type": "path", "required": False, "value": "figure.svg"},
+            },
+        })
+        rep = self.turn1_runner(d / "case.json", w, o)
+        svg_xml = (o / "figure.svg").read_text(encoding="utf-8")
+        svg_chk = VectorSvgTypesetter.inspect_svg_geometry(o / "figure.svg")
+        res = json.loads((o / "result.json").read_text(encoding="utf-8"))
+        brief_b = (w / "brief.md").stat().st_size
+        ok = (
+            rep.get("ok") is True and res.get("status") == "success"
+            and "宽带隙钙钛矿吸收层" in svg_xml and "电子提取" in svg_xml
+            and "ΔG = -14.8" in svg_xml and "1640 cm⁻¹" in svg_xml
+            and "Draft cutoff" not in svg_xml
+            and svg_chk["editable_svg_pass"] and svg_chk["overlap_pairs"] == 0
+            and brief_b <= BRIEF_HARD_LIMIT_BYTES
+        )
+        return {"pass": ok, "overlaps": svg_chk["overlap_pairs"], "brief_bytes": brief_b}
+
+    def t22_four_input_topologies(self, root: Path) -> Dict[str, Any]:
+        # 1) explicit case.json, 2) input.json, 3) environment/cases/C01/input.json, 4) bare original.png + task.md
+        t1, t2, t3, t4 = root / "topo1", root / "topo2", root / "topo3", root / "topo4"
+        for p in (t1, t2, t3 / "environment" / "cases" / "C01", t4):
+            p.mkdir(parents=True)
+        self._build_fixture_png(t1 / "original.png")
+        write_utf8_json(t1 / "case.json", {"case_id": "TOPO-1"})
+        self._build_fixture_png(t2 / "original.png")
+        write_utf8_json(t2 / "input.json", {"case_id": "TOPO-2"})
+        c01 = t3 / "environment" / "cases" / "C01"
+        self._build_fixture_png(c01 / "original.png")
+        write_utf8_json(c01 / "input.json", {"case_id": "TOPO-3-C01"})
+        self._build_fixture_png(t4 / "original.png")
+        write_utf8_text(t4 / "task.md", "Keep English only. Fix MAPs -> MMPs.")
+
+        p1, k1 = InputTopologyResolver.resolve(t1 / "case.json")
+        p2, k2 = InputTopologyResolver.resolve(t2)
+        p3, k3 = InputTopologyResolver.resolve(t3)
+        p4, k4 = InputTopologyResolver.resolve(t4)
+        c1, c2, c3, c4 = self.intake.load(p1), self.intake.load(p2), self.intake.load(p3), self.intake.load(p4)
+        ok = (
+            k1 == "explicit_file" and c1.case_id == "TOPO-1"
+            and k2 == "explicit_input_json" and c2.case_id == "TOPO-2"
+            and k3 == "wenyon_env_cases" and c3.case_id == "TOPO-3-C01"
+            and k4 == "bare_media_dir" and c4.channel == WorkflowChannel.RASTER
+        )
+        return {"pass": ok, "topologies": [k1, k2, k3, k4]}
+
+    def t23_overlay_valid_merge_rerender(self, root: Path) -> Dict[str, Any]:
+        if self.finalize_runner is None or not hasattr(self, "_t20_paths"):
+            return {"pass": False, "error": "missing_t20"}
+        case_p, w, o = self._t20_paths
+        # Clone into isolated dir so t24 can reuse untouched t20 outputs
+        w2, o2 = root / "t23_w", root / "t23_o"
+        self.turn1_runner(case_p, w2, o2)
+        sha_before = compute_sha256(o2 / "figure.png")
+        ov_p = w2 / "agent_overlay.json"
+        write_utf8_json(ov_p, {
+            "ops": [{"id": "L02", "object": "left_card", "action": "replace", "rect": [90, 190, 445, 255], "before": "MAPs Kinetics", "text": "MMPs-9 Kinetics", "bg": "auto", "color": "auto"}],
+            "kept_items": [{"id": "K99", "object": "extra_kept", "before": "EQE", "after": "EQE", "action": "kept", "bbox": [1030, 155, 1280, 185]}],
+        })
+        rep = self.finalize_runner(case_p, w2, o2, ov_p)
+        sha_after = compute_sha256(o2 / "figure.png")
+        lchk = json.loads((o2 / "labels_check.json").read_text(encoding="utf-8"))
+        chg = (o2 / "changes.md").read_text(encoding="utf-8")
+        ids = {it["id"]: it for it in lchk["items"]}
+        ok = (
+            rep.get("ok") is True and rep.get("overlay_applied") is True
+            and sha_after != sha_before and sha_after in chg
+            and ids.get("L02", {}).get("after") == "MMPs-9 Kinetics"
+            and "K99" in ids
+        )
+        return {"pass": ok, "overlay_status": rep.get("overlay_status")}
+
+    def t24_overlay_missing_empty_corrupt_preserves_turn1(self, root: Path) -> Dict[str, Any]:
+        if self.finalize_runner is None or not hasattr(self, "_t20_paths"):
+            return {"pass": False, "error": "missing_t20"}
+        case_p, w, o = self._t20_paths
+        fig_sha0 = compute_sha256(o / "figure.png")
+        cnt0 = len(json.loads((o / "labels_check.json").read_text(encoding="utf-8"))["items"])
+
+        # 1) missing overlay
+        r_abs = self.finalize_runner(case_p, w, o, None)
+        # 2) empty overlay
+        ov_empty = w / "agent_overlay.json"
+        ov_empty.write_text("", encoding="utf-8")
+        r_emp = self.finalize_runner(case_p, w, o, ov_empty)
+        # 3) truncated/corrupt JSON overlay
+        ov_empty.write_text('{"ops": [{"id": "L01", "text": "trun', encoding="utf-8")
+        r_bad = self.finalize_runner(case_p, w, o, ov_empty)
+        ov_empty.unlink()
+
+        fig_sha1 = compute_sha256(o / "figure.png")
+        cnt1 = len(json.loads((o / "labels_check.json").read_text(encoding="utf-8"))["items"])
+        res = json.loads((o / "result.json").read_text(encoding="utf-8"))
+        ok = (
+            r_abs.get("ok") is True and r_abs.get("overlay_status") == "absent"
+            and r_emp.get("ok") is True and r_emp.get("overlay_status") == "empty"
+            and r_bad.get("ok") is True and r_bad.get("overlay_status") == "corrupt_ignored"
+            and fig_sha1 == fig_sha0 and cnt1 == cnt0 and res.get("status") == "success"
+        )
+        return {"pass": ok, "statuses": [r_abs.get("overlay_status"), r_emp.get("overlay_status"), r_bad.get("overlay_status")]}
+
+    def t25_turn1_raster_glossary_full_coverage(self, root: Path) -> Dict[str, Any]:
+        if self.turn1_runner is None:
+            return {"pass": False, "error": "no_turn1_runner"}
+        d, w, o = root / "t25_in", root / "t25_w", root / "t25_o"
+        d.mkdir()
+        self._build_fixture_png(d / "original.png")
+        write_utf8_json(d / "terms.json", {
+            "entries": [
+                {"term": "CNN", "action": "keep"},
+                {"term": "GPU", "action": "preserve"},
+                {"source": "Input Volume", "target": "输入体数据"},
+                {"source": "Feature Fusion", "target": "特征融合"},
+            ],
+            "modules": {"Segmentation Head": "分割头", "Post Processing": "后处理"},
+        })
+        write_utf8_json(d / "font_rules.json", {"target_language": "zh", "min_size": 10, "line_spacing": 1.25})
+        write_utf8_text(d / "task.md", "请按确认词表整图转为规范简体中文，无需额外生成双语版本，保持 CNN、GPU 原样不翻译。")
+        write_utf8_json(d / "case.json", {
+            "case_id": "T25-RASTER-GLOSS",
+            "output_contract": {
+                "figure": {"type": "path", "required": True, "value": "figure.png"},
+                "labels_check": {"type": "path", "required": True, "value": "labels_check.json"},
+            },
+        })
+        rep = self.turn1_runner(d / "case.json", w, o)
+        lchk = json.loads((o / "labels_check.json").read_text(encoding="utf-8"))
+        res_raw = (o / "result.json").read_text(encoding="utf-8")
+        res = json.loads(res_raw)
+        cov = lchk.get("glossary_audit", {}).get("coverage_ratio")
+        kept_terms = {it["before"] for it in lchk["items"] if it.get("action") == "kept"}
+        ok = (
+            rep.get("ok") is True and res.get("status") == "success"
+            and cov == 1.0 and {"CNN", "GPU"}.issubset(kept_terms)
+            and len(res_raw.encode("utf-8")) < PATH_CONTRACT_TARGET_BYTES
+            and (w / "brief.md").stat().st_size <= BRIEF_HARD_LIMIT_BYTES
+        )
+        return {"pass": ok, "coverage": cov, "res_bytes": len(res_raw.encode("utf-8"))}
+
+    def t26_g04_terms_zh_directive_parser_and_dedup(self, root: Path) -> Dict[str, Any]:
+        if self.turn1_runner is None or self.finalize_runner is None:
+            return {"pass": False, "error": "missing_runners"}
+        d, w, o = root / "t26_in", root / "t26_w", root / "t26_o"
+        d.mkdir()
+        # Build a clean 8-box raster pipeline fixture
+        im = Image.new("RGB", (1440, 660), (255, 255, 255))
+        dr = ImageDraw.Draw(im)
+        boxes = [
+            (48, 22, 1392, 92, "Multimodal Medical Segmentation Pipeline", (27, 79, 114), (255, 255, 255)),
+            (60, 140, 440, 220, "DICOM Volume Preprocessing", (232, 244, 252), (20, 28, 40)),
+            (500, 140, 920, 220, "MRI Cross-Modal Registration", (232, 244, 252), (20, 28, 40)),
+            (980, 140, 1380, 220, "CNN Feature Encoder", (232, 248, 242), (20, 28, 40)),
+            (60, 290, 440, 370, "Multi-Scale Feature Fusion", (232, 248, 242), (20, 28, 40)),
+            (500, 290, 920, 370, "GPU Distributed Training", (252, 245, 222), (20, 28, 40)),
+            (980, 290, 1380, 370, "Segmentation Probability Map", (252, 245, 222), (20, 28, 40)),
+            (60, 460, 1380, 540, "Clinical Validation Benchmark (3D Dice)", (242, 245, 250), (20, 28, 40)),
+        ]
+        for x0, y0, x1, y1, lbl, bg, fg in boxes:
+            dr.rectangle([x0, y0, x1, y1], fill=bg, outline=(40, 64, 96), width=2)
+            dr.text((x0 + 18, y0 + 28), lbl, fill=fg)
+        im.save(d / "original.png", format="PNG")
+
+        write_utf8_json(d / "terms.json", {
+            "keep_as_is": ["CNN", "GPU", "DICOM", "MRI", "3D Dice"],
+            "title_terms": {"Multimodal Medical Segmentation Pipeline": "多模态医学图像分割流程"},
+            "modules": {
+                "DICOM Volume Preprocessing": "DICOM 体数据预处理",
+                "MRI Cross-Modal Registration": "MRI 跨模态配准",
+                "CNN Feature Encoder": "CNN 特征编码器",
+                "Multi-Scale Feature Fusion": "多尺度特征融合",
+                "GPU Distributed Training": "GPU 分布式训练",
+                "Segmentation Probability Map": "分割概率图",
+            },
+            "entries": [
+                {"source": "Clinical Validation Benchmark (3D Dice)", "target": "临床验证基准（3D Dice）"},
+            ],
+        })
+        write_utf8_json(d / "font_rules.json", {"target_language": "zh", "min_size": 10, "line_spacing": 1.25})
+        write_utf8_text(
+            d / "task.md",
+            "# 算法流程图按确认词表转中文\n\n"
+            "请按 `terms.json` 将以下 8 个模块逐条转为规范简体中文，保持 `CNN`、`GPU`、`DICOM`、`MRI`、`3D Dice` 原样不翻译：\n"
+            "1. 顶部标题 `[52, 26, 1388, 88]`: `Multimodal Medical Segmentation Pipeline` -> 按词表翻译\n"
+            "2. 输入预处理 `[66, 146, 434, 214]`: `DICOM Volume Preprocessing` -> 按词表翻译（保留 `DICOM`）\n"
+            "3. 影像配准 `[506, 146, 914, 214]`: `MRI Cross-Modal Registration` -> 按词表翻译（保留 `MRI`）\n"
+            "4. 编码器模块 `[986, 146, 1374, 214]`: `CNN Feature Encoder` -> 按词表翻译（保留 `CNN`）\n"
+            "5. 多尺度融合 `[66, 296, 434, 364]`: `Multi-Scale Feature Fusion` -> 按词表翻译\n"
+            "6. 训练模块 `[506, 296, 914, 364]`: `GPU Distributed Training` -> 按词表翻译（保留 `GPU`）\n"
+            "7. 分割输出 `[986, 296, 1374, 364]`: `Segmentation Probability Map` -> 按词表翻译\n"
+            "8. 底部验证栏 `[66, 466, 1374, 534]`: `Clinical Validation Benchmark (3D Dice)` -> 按词表翻译为 `临床验证基准（3D Dice）`\n",
+        )
+        write_utf8_json(d / "case.json", {
+            "case_id": "T26-G04-TERMS-ZH",
+            "output_contract": {
+                "figure": {"type": "path", "required": True, "value": "figure.png"},
+                "labels_check": {"type": "path", "required": True, "value": "labels_check.json"},
+            },
+        })
+        rep = self.turn1_runner(d / "case.json", w, o)
+        lchk = json.loads((o / "labels_check.json").read_text(encoding="utf-8"))
+        ts_rep = json.loads((w / "typeset_report.json").read_text(encoding="utf-8"))
+        chg = (o / "changes.md").read_text(encoding="utf-8")
+        svg_xml = (o / "figure.svg").read_text(encoding="utf-8")
+        items = lchk["items"]
+        summ = lchk["summary"]
+        by_id = {it["id"]: it for it in items}
+        kept_befores = {it["before"] for it in items if it.get("action") == "kept"}
+        null_gloss = [it for it in items if it.get("bbox") is None and it.get("scope") == "glossary_mapping"]
+        stray_ticks = [it["object"] for it in items if "`" in str(it.get("object") or "")]
+        l1_l8_ok = all(
+            f"L{i:02d}" in by_id
+            and by_id[f"L{i:02d}"]["action"] == "translated"
+            and bool(HAN_GLYPH_RX.search(by_id[f"L{i:02d}"]["after"]))
+            and by_id[f"L{i:02d}"]["before"] != by_id[f"L{i:02d}"]["after"]
+            and isinstance(by_id[f"L{i:02d}"].get("bbox"), list)
+            for i in range(1, 9)
+        )
+        # Also test overlay refinement on L01 keeps deduplication & translated action intact
+        ov_p = w / "agent_overlay.json"
+        write_utf8_json(ov_p, {
+            "ops": [{"id": "L01", "action": "replace", "rect": [52, 26, 1388, 88], "before": "Multimodal Medical Segmentation Pipeline", "text": "多模态医学影像分割流程", "bg": "auto", "color": "auto"}],
+        })
+        frep = self.finalize_runner(d / "case.json", w, o, ov_p)
+        lchk2 = json.loads((o / "labels_check.json").read_text(encoding="utf-8"))
+        ok = (
+            rep.get("ok") is True and frep.get("ok") is True
+            and ts_rep.get("applied_ops") == 8 and ts_rep.get("outside_rect_changed_pixels") == 0
+            and summ["total"] == 13 and summ["translated"] == 8 and summ["kept"] == 5 and summ["corrected"] == 0
+            and not null_gloss and not stray_ticks
+            and ("顶部标题 `" not in chg) and ("顶部标题 `" not in svg_xml)
+            and kept_befores == {"CNN", "GPU", "DICOM", "MRI", "3D Dice"}
+            and "CNN Feature Encoder" not in kept_befores and "GPU Distributed Training" not in kept_befores
+            and l1_l8_ok
+            and by_id["L08"]["before"] == "Clinical Validation Benchmark (3D Dice)"
+            and by_id["L08"]["after"] == "临床验证基准（3D Dice）"
+            and lchk["glossary_audit"]["coverage_ratio"] == 1.0
+            and lchk2["summary"]["total"] == 13 and lchk2["summary"]["translated"] == 8 and lchk2["summary"]["kept"] == 5
+        )
+        return {"pass": ok, "summary": summ, "kept": sorted(kept_befores), "null_gloss": len(null_gloss)}
+
     def execute_all(self) -> Dict[str, Any]:
         tests = (
             self.t01_zero_tofu_symbols, self.t02_decimal_unit_atomicity, self.t03_direct_wenyon_channel,
@@ -386,6 +724,10 @@ class VerificationSuite:
             self.t13_en_stray_cjk_guard, self.t14_envelope_answered_enum, self.t15_stdlib_fallback_no_pillow,
             self.t16_three_state_stress, self.t17_multisection_glossary_no_schema_leak,
             self.t18_raster_svg_wcag_merge_en_heading_scope, self.t19_bilingual_multiline_svg_pixel_separation,
+            self.t20_turn1_run_all_raster_standalone, self.t21_turn1_run_all_svg_bilingual_standalone,
+            self.t22_four_input_topologies, self.t23_overlay_valid_merge_rerender,
+            self.t24_overlay_missing_empty_corrupt_preserves_turn1, self.t25_turn1_raster_glossary_full_coverage,
+            self.t26_g04_terms_zh_directive_parser_and_dedup,
         )
         rows: List[Dict[str, Any]] = []
         with tempfile.TemporaryDirectory(prefix="figtype_verify_") as td:
