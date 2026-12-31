@@ -1,79 +1,64 @@
-schema_version: "3.1"
+schema_version: "4.0"
 skill:
-  name: academic-figure-typesetter
+  name: sci-figure-bilingual-studio
   track: scientific-graphics
   primary_language: zh
-  edition: turn1-deterministic-bilingual-studio
+  edition: paradigm2-native-imggen-priority
 workspace_layout:
   case_manifest: /input/case.json
   alt_case_manifest: /input/input.json
-  wenyon_cases_glob: environment/cases/*/input.json
+  env_cases_glob: environment/cases/*/input.json
   task_markdown: /input/task.md
   source_raster: /input/original.png
   scratch_dir: /app/work
-  turn1_brief: /app/work/brief.md
-  optional_overlay: /app/work/agent_overlay.json
+  probe_term_table: /app/work/f26_term_table.json
+  probe_brief: /app/work/f26_probe_brief.md
+  edit_directive: /app/work/f26_edit_directive.json
+  native_canvas: /app/work/f26_native_canvas.png
+  vector_canvas: /app/work/f26_vector_canvas.svg
+  ocr_audit: /app/work/f26_ocr_audit.json
   deliverable_dir: /app/output
   summary_manifest: /app/output/result.json
-  max_brief_bytes: 4500
-  max_overlay_bytes: 2500
-  max_result_bytes: 18000
-  path_contract_target_bytes: 7400
+  max_brief_bytes: 4400
+  max_directive_bytes: 10500
+  max_result_bytes: 18500
 execution_entrypoints:
-  main_cli: /skills/weekly-skill/scripts/figtype_cli.py
-  turn1_command: "python3 -B /skills/weekly-skill/scripts/figtype_cli.py run-all --case /input --work /app/work --out /app/output"
-  finalize_command: "python3 -B /skills/weekly-skill/scripts/figtype_cli.py finalize --case /input --work /app/work --out /app/output --autofix"
+  main_cli: /skills/weekly-skill/scripts/f26_workbench.py
+  stage1_probe: "python3 -B /skills/weekly-skill/scripts/f26_workbench.py probe --input /input --work /app/work --out /app/output"
+  stage2_fallback: "python3 -B /skills/weekly-skill/scripts/f26_workbench.py compose-fallback --input /input --work /app/work --out /app/output"
+  stage3_finalize: "python3 -B /skills/weekly-skill/scripts/f26_workbench.py finalize --input /input --work /app/work --out /app/output"
   subcommands:
-    - run-all
-    - run
-    - execute
+    - probe
+    - compose-fallback
     - finalize
-    - analyze
-    - polish
-    - lock
-    - typeset
     - safe
-pipeline_modes:
-  turn1_standalone: deterministic_planner_plus_native_raster_and_svg_finalize
-  raster_native_edit: container_native_image_edit_with_visual_ocr_qa
-  raster_region_lock: alignment_safe_feathered_mask_composite
-  raster_offline_engine: supersampled_baseline_multiscript_coons_inpaint
-  vector_engine: surgical_svg_text_edit_with_aabb_repulsion
-  overlay_merge: nondestructive_agent_overlay_merge_with_turn1_preservation
 deliverable_standards:
   raster_format: PNG
   raster_mode: RGB
   canvas_backdrop: "#FFFFFF"
   min_dpi: 300
-  pdf_fonttype: 42
   min_wcag_contrast: 4.5
-  min_body_pt: 7.0
-  min_stroke_pt: 0.5
-  result_json_format: minified_utf8
+  min_raster_px: 10
+  line_spacing_floor: 1.24
   svg_raster_chain:
     - cairosvg
     - fitz
     - rsvg-convert
-    - pillow_vector_renderer
+    - pillow_vector
 optional_dependencies:
   python_packages:
     - Pillow
-    - numpy
     - matplotlib
-    - PyYAML
     - cairosvg
     - PyMuPDF
     - rapidocr_onnxruntime
     - pytesseract
   system_binaries:
-    - fc-list
     - rsvg-convert
     - tesseract
 guardrails:
-  - "首轮单条 run-all 即独立完成全部成品、伴随文件、brief.md 与压缩版 result.json 落盘"
-  - "纯 UTF-8 文本技能包，零二进制资产、零字节码缓存、零凭证字面量"
-  - "英文目标图受硬锁保护，不因中文题面将图内标签译为中文"
-  - "术语映射严格按输入词表逐条落实，完整保留科学限定语、小数与上下标"
-  - "严禁将 ANTIGRAVITY_* 或 *_DIR / *_PATH 环境变量误识为生图接口密钥"
-  - "缺失/空/损坏 agent_overlay.json 时完整保留首轮交付物并以退出码 0 完结"
-  - "缺失原始图稿与标签输入时以退出码 0 如实报告 insufficient_input"
+  - "第 1 轮 probe 仅提取画幅几何与完整术语表并标记 status='partial'，绝不首轮涂抹位图"
+  - "第 2 轮在容器具备原生图像编辑工具时强制优先调用，仅无生图工具或矢量 SVG 时回退 compose-fallback"
+  - "第 3 轮 finalize 校验 300 DPI 纯白底 RGB 非空白图、术语/OCR 核验与 SHA-256 报告并触发自然停机"
+  - "纯 UTF-8 洁净文本技能包，零二进制、零字节码缓存、零宿主路径与凭证字面量"
+  - "顶层 try/except 防护保障缺损/空/损坏输入均以退出码 0 诚实交付 insufficient_input"

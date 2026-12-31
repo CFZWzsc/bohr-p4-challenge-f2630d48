@@ -1,0 +1,7 @@
+{
+  "target_language": "bilingual",
+  "cjk_font": "Noto Sans CJK SC, Microsoft YaHei",
+  "latin_font": "DejaVu Sans, Arial",
+  "min_size": 10,
+  "line_spacing": 1.25
+}

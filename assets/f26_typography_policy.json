@@ -1,0 +1,27 @@
+{
+  "policy_version": "4.0",
+  "raster_output": {
+    "format": "PNG",
+    "mode": "RGB",
+    "backdrop_hex": "#FFFFFF",
+    "min_dpi": 300,
+    "min_pixel_std": 2.5,
+    "min_edge_energy": 0.4
+  },
+  "typography_defaults": {
+    "min_raster_px": 10,
+    "line_spacing_floor": 1.24,
+    "min_wcag_contrast": 4.5,
+    "cjk_sans_priority": ["Noto Sans CJK SC", "WenQuanYi Zen Hei", "Microsoft YaHei", "SimHei"],
+    "latin_sans_priority": ["DejaVu Sans", "Liberation Sans", "Arial", "Noto Sans"],
+    "math_symbol_priority": ["DejaVu Sans", "STIXGeneral", "Cambria", "Segoe UI Symbol"]
+  },
+  "scientific_atomicity": {
+    "protected_patterns": ["p = 0.05", "R² = 0.96", "3D Dice ≥ 0.92", "ΔG = -14.8 kJ·mol⁻¹", "85 °C", "10 μm", "1640 cm⁻¹"],
+    "language_rules": {
+      "en": "Zero Han characters permitted in rendered output or verified items.",
+      "zh": "Verbatim glossary coverage with all keep_as_is acronyms preserved untouched.",
+      "bilingual": "Two-line ZH + EN stacking with >= 1.24 line spacing and zero overlap."
+    }
+  }
+}

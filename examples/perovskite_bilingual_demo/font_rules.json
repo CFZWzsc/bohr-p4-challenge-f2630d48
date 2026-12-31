@@ -1,8 +1,0 @@
-{
-  "target_language": "zh",
-  "cjk_font": "Noto Sans CJK SC, Source Han Sans SC, Microsoft YaHei",
-  "latin_font": "DejaVu Sans, Liberation Sans, Arial",
-  "math_font": "DejaVu Sans, STIXGeneral",
-  "min_size": 10,
-  "line_spacing": 1.26
-}

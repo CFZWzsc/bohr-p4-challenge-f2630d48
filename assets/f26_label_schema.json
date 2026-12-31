@@ -1,0 +1,60 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "F26LabelAuditManifest",
+  "description": "Structured verification schema for /app/output/labels_check.json produced by sci-figure-bilingual-studio.",
+  "type": "object",
+  "required": [
+    "case_id",
+    "target_language",
+    "method_used",
+    "font_rules_applied",
+    "items",
+    "summary",
+    "uncertainties"
+  ],
+  "properties": {
+    "case_id": {"type": "string"},
+    "target_language": {"type": "string", "enum": ["en", "zh", "bilingual"]},
+    "edit_scope": {"type": "string"},
+    "method_used": {
+      "type": "string",
+      "enum": [
+        "native_image_edit",
+        "fallback_raster_compose",
+        "surgical_svg_compose",
+        "label_sheet_compose",
+        "insufficient_input"
+      ]
+    },
+    "font_rules_applied": {"type": "object"},
+    "items": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "required": ["id", "object", "before", "after", "action", "status"],
+        "properties": {
+          "id": {"type": "string"},
+          "object": {"type": "string"},
+          "before": {"type": "string"},
+          "after": {"type": "string"},
+          "action": {"type": "string", "enum": ["corrected", "translated", "wrapped", "deleted", "kept"]},
+          "status": {"type": "string", "enum": ["verified", "needs_review"]},
+          "bbox": {"type": ["array", "null"]},
+          "rule": {"type": "string"},
+          "wcag_contrast": {"type": ["number", "null"]},
+          "font_size_px": {"type": ["number", "null"]}
+        }
+      }
+    },
+    "summary": {
+      "type": "object",
+      "required": ["total", "corrected", "translated", "wrapped", "deleted", "kept", "needs_review"]
+    },
+    "visual_audit": {"type": "object"},
+    "svg_audit": {"type": "object"},
+    "font_audit": {"type": "object"},
+    "ocr_audit": {"type": "object"},
+    "terms_audit": {"type": "object"},
+    "uncertainties": {"type": "array", "items": {"type": "string"}}
+  }
+}

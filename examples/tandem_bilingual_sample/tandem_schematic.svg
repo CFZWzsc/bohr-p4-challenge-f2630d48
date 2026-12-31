@@ -1,0 +1,31 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<svg xmlns="http://www.w3.org/2000/svg" width="1160" height="460" viewBox="0 0 1160 460">
+  <defs>
+    <marker id="f26_arr" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6" markerHeight="6" orient="auto">
+      <path d="M 0 0 L 10 5 L 0 10 z" fill="#1B4F72"/>
+    </marker>
+  </defs>
+  <rect x="0" y="0" width="1160" height="460" fill="#FFFFFF"/>
+  <text id="hdr_main" x="580" y="42" text-anchor="middle" font-size="21" font-weight="bold" fill="#141C28">FAPbI₃ / c-Si Tandem Carrier Architecture (EQE)</text>
+
+  <rect x="46" y="96" width="296" height="140" rx="10" fill="#EBF5FB" stroke="#1B4F72" stroke-width="2"/>
+  <text id="mod_top" x="194" y="148" text-anchor="middle" font-size="16" font-weight="bold" fill="#141C28">Perovskite Top Absorber</text>
+  <text id="sub_et" x="194" y="168" text-anchor="middle" font-size="14" fill="#1B4F72">Electron Transport</text>
+
+  <line x1="342" y1="166" x2="432" y2="166" stroke="#1B4F72" stroke-width="2.5" marker-end="url(#f26_arr)"/>
+
+  <rect x="432" y="96" width="296" height="140" rx="10" fill="#E8F8F5" stroke="#117864" stroke-width="2"/>
+  <text id="mod_mid" x="580" y="148" text-anchor="middle" font-size="16" font-weight="bold" fill="#141C28">Interfacial Recombination Layer</text>
+  <text id="sub_he" x="580" y="192" text-anchor="middle" font-size="14" fill="#117864">Hole Extraction</text>
+
+  <line x1="728" y1="166" x2="818" y2="166" stroke="#1B4F72" stroke-width="2.5" marker-end="url(#f26_arr)"/>
+
+  <rect x="818" y="96" width="296" height="140" rx="10" fill="#FEF9E7" stroke="#9A7D0A" stroke-width="2"/>
+  <text id="mod_bot" x="966" y="166" text-anchor="middle" font-size="16" font-weight="bold" fill="#141C28">Silicon Bottom Cell</text>
+
+  <rect x="56" y="294" width="700" height="96" rx="8" fill="#F4F6F9" stroke="#566573" stroke-width="1.5"/>
+  <text id="note_thermo" x="406" y="348" text-anchor="middle" font-size="16" fill="#141C28">dG = -14.8, 85C, 1640 cm-1, p=0.05</text>
+
+  <rect x="794" y="294" width="310" height="96" rx="8" fill="#FDEDEC" stroke="#A93226" stroke-width="1.5"/>
+  <text id="note_draft" x="949" y="348" text-anchor="middle" font-size="15" fill="#A93226">Draft cutoff &lt; 18%</text>
+</svg>

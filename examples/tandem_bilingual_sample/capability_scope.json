@@ -1,0 +1,4 @@
+{
+  "allowed_operations": ["glossary_bilingual_stack", "formula_normalization", "redundant_note_deletion"],
+  "forbidden_operations": ["alter_layer_geometry", "remove_carrier_arrows", "translate_keep_as_is_terms"]
+}

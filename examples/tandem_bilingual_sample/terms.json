@@ -1,0 +1,10 @@
+{
+  "keep_as_is": ["FAPbI₃", "c-Si", "EQE"],
+  "modules": {
+    "Perovskite Top Absorber": "钙钛矿顶吸收层",
+    "Interfacial Recombination Layer": "界面复合层",
+    "Silicon Bottom Cell": "晶硅底电池",
+    "Electron Transport": "电子传输",
+    "Hole Extraction": "空穴提取"
+  }
+}
