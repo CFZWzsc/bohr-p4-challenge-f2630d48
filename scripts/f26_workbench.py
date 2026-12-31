@@ -41,6 +41,8 @@ def _build_cli() -> argparse.ArgumentParser:
         sp.add_argument("--input", "--case", dest="input_path", default="/input")
         sp.add_argument("--work", default="/app/work")
         sp.add_argument("--out", "--output", dest="out_dir", default="/app/output")
+        if name in ("finalize", "safe"):
+            sp.add_argument("--autofix", action="store_true", help="Enable lossless Turn-2 merge and baseline preservation")
     return ap
 
 
@@ -66,12 +68,12 @@ def _dispatch(args: argparse.Namespace) -> int:
             _emit_stdout(rep)
             return 0
         case "finalize":
-            rep = StageThreeFinalizer().run(in_path, work_dir, out_dir)
+            rep = StageThreeFinalizer().run(in_path, work_dir, out_dir, autofix=True)
             _emit_stdout(rep)
             return 0
         case "safe":
             StageOneProber().run(in_path, work_dir, out_dir)
-            rep = StageThreeFinalizer().run(in_path, work_dir, out_dir)
+            rep = StageThreeFinalizer().run(in_path, work_dir, out_dir, autofix=True)
             if out_raw.suffix.lower() == ".json" and (out_dir / "result.json").is_file() and out_raw.resolve() != (out_dir / "result.json").resolve():
                 out_raw.write_text((out_dir / "result.json").read_text(encoding="utf-8"), encoding="utf-8")
             _emit_stdout(rep)

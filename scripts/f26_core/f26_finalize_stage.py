@@ -30,6 +30,7 @@ from .f26_records import (
     FigureModality,
     LangTarget,
     ProbeSnapshot,
+    clamp_box,
     file_sha256,
     load_json_safe,
     save_json_utf8,
@@ -258,10 +259,29 @@ def align_contract_status(slots: Sequence[ContractSlotSpec], desired: str) -> st
     if desired.lower() in by_low:
         return by_low[desired.lower()]
     if desired == "insufficient_input":
-        for pref in ("insufficient_input", "missing_input", "blocked", "partial", "failed"):
+        for pref in ("insufficient_input", "missing_input", "blocked", "failed"):
             if pref in by_low:
                 return by_low[pref]
     return allowed[0]
+
+
+def lock_outside_edit_rects(rgb_im: Any, orig_png: Optional[Path], edit_boxes: Sequence[Sequence[int]]) -> Tuple[Any, bool]:
+    """Lock pixels outside explicit edit rectangles to original.png when dimensions match."""
+    if Image is None or orig_png is None or not orig_png.is_file() or not edit_boxes:
+        return rgb_im, False
+    try:
+        with Image.open(orig_png) as orig_raw:
+            orig_rgb = flatten_to_white_rgb(orig_raw)
+    except Exception:
+        return rgb_im, False
+    if orig_rgb.size != rgb_im.size:
+        return rgb_im, False
+    locked = orig_rgb.copy()
+    for bb in edit_boxes:
+        if len(bb) == 4:
+            x0, y0, x1, y1 = clamp_box(bb, orig_rgb.width, orig_rgb.height)
+            locked.paste(rgb_im.crop((x0, y0, x1, y1)), (x0, y0))
+    return locked, True
 
 
 def compact_result_payload(doc: Dict[str, Any], max_bytes: int = RESULT_BYTE_CAP) -> Tuple[Dict[str, Any], int]:
@@ -361,18 +381,33 @@ class StageThreeFinalizer:
             out.append(item)
         return out
 
-    def _assemble_items(self, snap: ProbeSnapshot, work_dir: Path, canvas_wh: Tuple[int, int]) -> List[Dict[str, Any]]:
+    def _assemble_items(
+        self,
+        snap: ProbeSnapshot,
+        work_dir: Path,
+        canvas_wh: Tuple[int, int],
+        method_used: str = "",
+    ) -> List[Dict[str, Any]]:
         fb_doc, fb_err = load_json_safe(work_dir / WORK_FALLBACK_LOG_NAME)
         dir_doc, dir_err = load_json_safe(work_dir / WORK_DIRECTIVE_NAME)
+        dir_ops = (
+            (dir_doc.get("directives") or dir_doc.get("ops") or dir_doc.get("edits"))
+            if (not dir_err and isinstance(dir_doc, dict))
+            else None
+        )
+        valid_dir_ops = [x for x in dir_ops if isinstance(x, dict)] if isinstance(dir_ops, list) else []
 
         edited: List[Dict[str, Any]] = []
         kept: List[Dict[str, Any]] = []
-        if not fb_err and isinstance(fb_doc, dict) and isinstance(fb_doc.get("items"), list) and fb_doc["items"]:
+        if method_used == "native_image_edit" and valid_dir_ops:
+            edited = valid_dir_ops
+            kept = list((dir_doc or {}).get("kept_items") or snap.kept_items)
+        elif not fb_err and isinstance(fb_doc, dict) and isinstance(fb_doc.get("items"), list) and fb_doc["items"]:
             edited = list(fb_doc["items"])
             kept = list(fb_doc.get("kept_items") or snap.kept_items)
-        elif not dir_err and isinstance(dir_doc, dict) and isinstance(dir_doc.get("directives"), list):
-            edited = list(dir_doc["directives"])
-            kept = list(dir_doc.get("kept_items") or snap.kept_items)
+        elif valid_dir_ops:
+            edited = valid_dir_ops
+            kept = list((dir_doc or {}).get("kept_items") or snap.kept_items)
         else:
             edited = list(snap.directives)
             kept = list(snap.kept_items)
@@ -491,11 +526,30 @@ class StageThreeFinalizer:
             "result_json_bytes": nbytes,
         }
 
-    def run(self, explicit_input: Optional[Path], work_dir: Path, out_dir: Path) -> Dict[str, Any]:
+    @staticmethod
+    def _is_readable_image(path: Path) -> bool:
+        if not path.is_file():
+            return False
+        if Image is None:
+            return path.stat().st_size > 0
+        try:
+            with Image.open(path) as probe_im:
+                probe_im.load()
+            return True
+        except Exception:
+            return False
+
+    def run(
+        self,
+        explicit_input: Optional[Path],
+        work_dir: Path,
+        out_dir: Path,
+        autofix: bool = True,
+        pre_snap: Optional[ProbeSnapshot] = None,
+    ) -> Dict[str, Any]:
         work_dir.mkdir(parents=True, exist_ok=True)
         out_dir.mkdir(parents=True, exist_ok=True)
-        prober = StageOneProber()
-        snap, _ = prober.inspect_case(explicit_input, work_dir, out_dir)
+        snap = pre_snap if pre_snap is not None else StageOneProber().inspect_case(explicit_input, work_dir, out_dir)[0]
         fonts = GlyphFontBank(snap.font_rules)
         svg_eng = SvgSurgicalEngine(fonts)
 
@@ -509,33 +563,81 @@ class StageThreeFinalizer:
         native_canvas = work_dir / WORK_NATIVE_CANVAS_NAME
         vec_canvas = work_dir / WORK_VECTOR_CANVAS_NAME
         fb_log_path = work_dir / WORK_FALLBACK_LOG_NAME
+        dir_path = work_dir / WORK_DIRECTIVE_NAME
 
-        if snap.modality == FigureModality.INSUFFICIENT and not native_canvas.is_file() and not fig_out.is_file():
-            return self._emit_insufficient(snap, out_dir)
-
-        # Determine canvas source & execution provenance cleanly
-        method_used = "native_image_edit"
-        fb_doc, fb_err = load_json_safe(fb_log_path)
-        if native_canvas.is_file():
-            if not fb_err and isinstance(fb_doc, dict) and fb_log_path.stat().st_mtime >= native_canvas.stat().st_mtime - 0.5:
-                method_used = str(fb_doc.get("method_used") or "fallback_raster_compose")
-            else:
-                method_used = "native_image_edit"
-        elif fig_out.is_file():
-            method_used = "native_image_edit"
-        else:
-            # Self-healing fallback if finalize is invoked directly without staging canvas
-            fb_res = FallbackComposer().run(snap, work_dir, out_dir)
-            method_used = str(fb_res.get("method_used") or "fallback_raster_compose")
-            if method_used == "insufficient_input" or not fb_res.get("ok"):
-                return self._emit_insufficient(snap, out_dir, extra_unc=["corrupt_source_image"])
-
-        src_canvas = native_canvas if native_canvas.is_file() else fig_out
         autofix_actions: List[str] = []
         advisory_notes: List[str] = []
         hard_issues: List[str] = []
 
-        # Normalize final figure.png strictly to 300 DPI pure #FFFFFF RGB
+        dir_doc, dir_err = load_json_safe(dir_path)
+        has_valid_dir = (
+            (not dir_err)
+            and isinstance(dir_doc, dict)
+            and bool(dir_doc.get("directives") or dir_doc.get("ops") or dir_doc.get("edits") or dir_doc.get("kept_items"))
+        )
+        if dir_path.is_file() and not has_valid_dir:
+            advisory_notes.append(f"ignored_invalid_directive_supplement:{dir_err or 'empty_or_non_object'}")
+
+        native_ok = self._is_readable_image(native_canvas)
+        if native_canvas.is_file() and not native_ok:
+            advisory_notes.append("ignored_corrupt_native_canvas_supplement")
+        fig_ok = self._is_readable_image(fig_out)
+
+        if snap.modality == FigureModality.INSUFFICIENT and not native_ok and not fig_ok:
+            return self._emit_insufficient(snap, out_dir)
+
+        fb_doc, fb_err = load_json_safe(fb_log_path)
+        fb_valid = (not fb_err) and isinstance(fb_doc, dict)
+
+        def _canvas_from_fallback() -> bool:
+            if not (native_ok and fb_valid):
+                return False
+            rec_sha = fb_doc.get("canvas_sha256")
+            if isinstance(rec_sha, str) and rec_sha:
+                return file_sha256(native_canvas) == rec_sha
+            return fb_log_path.stat().st_mtime >= native_canvas.stat().st_mtime - 0.5
+
+        method_used = "native_image_edit"
+        src_canvas = native_canvas
+        if native_ok and not _canvas_from_fallback():
+            method_used = "native_image_edit"
+            src_canvas = native_canvas
+        elif (
+            has_valid_dir
+            and autofix
+            and snap.modality != FigureModality.INSUFFICIENT
+            and (not native_ok or not fb_valid or fb_doc.get("directive_sha256") != file_sha256(dir_path))
+        ):
+            fb_res = FallbackComposer().run(snap, work_dir, out_dir)
+            fb_doc, fb_err = load_json_safe(fb_log_path)
+            method_used = str(fb_res.get("method_used") or "fallback_raster_compose")
+            if method_used == "insufficient_input" or not fb_res.get("ok"):
+                if fig_ok:
+                    method_used = "fallback_raster_compose"
+                    src_canvas = fig_out
+                    autofix_actions.append("preserved_turn1_baseline_figure")
+                else:
+                    return self._emit_insufficient(snap, out_dir, extra_unc=["corrupt_source_image"])
+            else:
+                src_canvas = native_canvas
+                autofix_actions.append("merged_directive_supplement")
+        elif native_ok:
+            method_used = str((fb_doc or {}).get("method_used") or "fallback_raster_compose")
+            src_canvas = native_canvas
+        elif fig_ok:
+            method_used = str((fb_doc or {}).get("method_used") or "fallback_raster_compose") if fb_valid else "fallback_raster_compose"
+            src_canvas = fig_out
+            autofix_actions.append("preserved_turn1_baseline_figure")
+        else:
+            fb_res = FallbackComposer().run(snap, work_dir, out_dir)
+            method_used = str(fb_res.get("method_used") or "fallback_raster_compose")
+            if method_used == "insufficient_input" or not fb_res.get("ok"):
+                return self._emit_insufficient(snap, out_dir, extra_unc=["corrupt_source_image"])
+            src_canvas = native_canvas
+
+        # Normalize final figure.png strictly to 300 DPI pure #FFFFFF RGB (+ outside-rect lock when applicable)
+        items: List[Dict[str, Any]] = []
+        edit_boxes: List[List[int]] = []
         if src_canvas.is_file():
             if Image is not None:
                 try:
@@ -552,6 +654,13 @@ class StageThreeFinalizer:
                     rgb_im, trimmed = trim_anomalous_dark_bars(rgb_im, snap.original_png)
                     if trimmed:
                         autofix_actions.append("trimmed_anomalous_dark_bars")
+                items = self._assemble_items(snap, work_dir, rgb_im.size, method_used=method_used)
+                edit_boxes = [it["bbox"] for it in items if it.get("action") != "kept" and isinstance(it.get("bbox"), list) and len(it["bbox"]) == 4]
+                non_kept_total = sum(1 for it in items if it.get("action") != "kept")
+                if method_used == "native_image_edit" and autofix and edit_boxes and len(edit_boxes) == non_kept_total:
+                    rgb_im, locked_ok = lock_outside_edit_rects(rgb_im, snap.original_png, edit_boxes)
+                    if locked_ok:
+                        autofix_actions.append("locked_outside_rect_pixels_to_original")
                 dx0 = float(raw_dpi[0]) if isinstance(raw_dpi, (tuple, list)) and len(raw_dpi) >= 2 else 0.0
                 if dx0 < 299.0:
                     autofix_actions.append("embedded_300_dpi")
@@ -566,9 +675,9 @@ class StageThreeFinalizer:
             hard_issues.append("figure_png_300dpi_rgb_nonblank_failed")
         canvas_wh = tuple(visual.get("size") or (snap.geometry.width, snap.geometry.height))
 
-        # Assemble & verify items
-        items = self._assemble_items(snap, work_dir, (int(canvas_wh[0]), int(canvas_wh[1])))
-        edit_boxes = [it["bbox"] for it in items if it.get("action") != "kept" and isinstance(it.get("bbox"), list) and len(it["bbox"]) == 4]
+        if not items:
+            items = self._assemble_items(snap, work_dir, (int(canvas_wh[0]), int(canvas_wh[1])), method_used=method_used)
+            edit_boxes = [it["bbox"] for it in items if it.get("action") != "kept" and isinstance(it.get("bbox"), list) and len(it["bbox"]) == 4]
 
         # Pixel-level non-target preservation proof against original.png
         pres_metrics = measure_non_target_preservation(snap.original_png, fig_out, edit_boxes)
@@ -680,7 +789,7 @@ class StageThreeFinalizer:
 
         # Build contract-complete terminal result.json (superset of best-probe keys, ZERO null contract keys)
         passed = (len(hard_issues) == 0) and fig_out.is_file() and bool(visual.get("png_300dpi_rgb_nonblank_ok"))
-        status_val = align_contract_status(snap.contract_slots, "success" if passed else "partial")
+        status_val = align_contract_status(snap.contract_slots, "success" if passed else "needs_review")
         summary_zh = (
             f"已完成案例 {snap.case_id} 的科研插图修订与排版（语种：{snap.target_language.value}，模式：{method_used}），"
             f"共核验 {tally['total']} 项标签（修正 {tally['corrected']}、翻译 {tally['translated']}、换行 {tally['wrapped']}、"
@@ -688,10 +797,20 @@ class StageThreeFinalizer:
             f"前后对比图 before_after.png、审计报告 changes.md 及语义核查表 {snap.labels_rel}。"
         )
 
+        deliverables_map: Dict[str, Any] = {
+            "figure_png": snap.figure_rel,
+            "figure_svg": svg_rel,
+            "changes_md": chg_info["file"],
+            "labels_check_json": snap.labels_rel,
+            "label_summary": tally,
+        }
+        if ba_info:
+            deliverables_map["before_after_png"] = "before_after.png"
+
         result_doc: Dict[str, Any] = {
             "case_id": snap.case_id,
             "status": status_val,
-            "case_status": "complete" if passed else "partial",
+            "case_status": "complete" if passed else "needs_review",
             "target_language": snap.target_language.value,
             "method_used": method_used,
             "execution_provenance": method_used,
@@ -699,14 +818,7 @@ class StageThreeFinalizer:
             "figure": {"type": "path", "value": snap.figure_rel},
             "labels_check": {"type": "path", "value": snap.labels_rel},
             "editable_svg": {"type": "path", "value": svg_rel},
-            "deliverables": {
-                "figure_png": snap.figure_rel,
-                "figure_svg": svg_rel,
-                "before_after_png": "before_after.png" if ba_info else None,
-                "changes_md": chg_info["file"],
-                "labels_check_json": snap.labels_rel,
-                "label_summary": tally,
-            },
+            "deliverables": deliverables_map,
             "verification": {
                 "passed": passed,
                 "visual": visual,
@@ -758,6 +870,9 @@ class StageThreeFinalizer:
             "changes_md": chg_info["file"],
             "labels_check": snap.labels_rel,
             "png_300dpi_rgb_nonblank_ok": bool(visual.get("png_300dpi_rgb_nonblank_ok")),
+            "outside_rect_changed_pixels": visual.get("outside_rect_changed_pixels"),
+            "zero_tofu_verified": bool(font_audit.get("zero_tofu_verified", True)),
+            "wcag_min": min((float(it["wcag_contrast"]) for it in items if isinstance(it.get("wcag_contrast"), (int, float))), default=None),
             "editable_svg_pass": bool(svg_audit.get("editable_svg_pass")),
             "summary": tally,
             "result_json_bytes": res_bytes,

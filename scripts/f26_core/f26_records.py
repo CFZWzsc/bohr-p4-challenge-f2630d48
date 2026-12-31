@@ -18,6 +18,7 @@ WORK_NATIVE_CANVAS_NAME = "f26_native_canvas.png"
 WORK_VECTOR_CANVAS_NAME = "f26_vector_canvas.svg"
 WORK_FALLBACK_LOG_NAME = "f26_fallback_trace.json"
 WORK_OCR_AUDIT_NAME = "f26_ocr_audit.json"
+WORK_EDIT_MASK_NAME = "f26_edit_mask.png"
 
 BRIEF_BYTE_CAP = 4400
 DIRECTIVE_BYTE_CAP = 10500
@@ -35,6 +36,8 @@ SECRET_TOKEN_PATTERN = re.compile(
 )
 IGNORED_ENV_PREFIXES = ("ANTIGRAVITY_", "PYTHON", "CONDA_", "VIRTUAL_ENV", "BOHR_PRODUCT_")
 IGNORED_ENV_SUFFIXES = ("_DIR", "_PATH", "_HOME", "_ROOT", "_BIN", "_EXE", "_TMP", "_TEMP", "_CACHE")
+MULTIMODAL_API_KEYS = frozenset({"GEMINI_API_KEY", "GOOGLE_API_KEY", "OPENAI_API_KEY"})
+MULTIMODAL_ENV_PREFIXES = ("BOHR_IMGGEN_", "IMAGE_GEN_")
 IMAGE_ENV_HINTS = ("IMAGE", "IMGGEN", "FLUX", "SDXL", "DALLE", "IMAGEN", "REPLICATE", "STABILITY", "IDEOGRAM", "SEEDREAM", "WANX", "VISION_EDIT")
 
 
@@ -180,6 +183,7 @@ class RuntimeVisionProbe:
             "env_signals": list(self.env_signals),
             "resource_hints": list(self.resource_hints),
             "env_image_signal_detected": self.env_detected,
+            "gemini_api_key_detected": "GEMINI_API_KEY" in self.env_signals,
             "ocr_backend": self.ocr_backend,
             "svg_raster_backends": list(self.svg_raster_backends),
             "image_tool_policy": self.image_tool_policy,
@@ -281,6 +285,8 @@ def is_credible_imggen_env(name: str, value: str) -> bool:
         return False
     if up.startswith(IGNORED_ENV_PREFIXES) or up.endswith(IGNORED_ENV_SUFFIXES):
         return False
+    if up in MULTIMODAL_API_KEYS or up.startswith(MULTIMODAL_ENV_PREFIXES):
+        return True
     return any(tok in up for tok in IMAGE_ENV_HINTS)
 
 

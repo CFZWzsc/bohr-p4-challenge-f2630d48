@@ -13,6 +13,7 @@ workspace_layout:
   scratch_dir: /app/work
   probe_term_table: /app/work/f26_term_table.json
   probe_brief: /app/work/f26_probe_brief.md
+  edit_mask: /app/work/f26_edit_mask.png
   edit_directive: /app/work/f26_edit_directive.json
   native_canvas: /app/work/f26_native_canvas.png
   vector_canvas: /app/work/f26_vector_canvas.svg
@@ -26,7 +27,7 @@ execution_entrypoints:
   main_cli: /skills/weekly-skill/scripts/f26_workbench.py
   stage1_probe: "python3 -B /skills/weekly-skill/scripts/f26_workbench.py probe --input /input --work /app/work --out /app/output"
   stage2_fallback: "python3 -B /skills/weekly-skill/scripts/f26_workbench.py compose-fallback --input /input --work /app/work --out /app/output"
-  stage3_finalize: "python3 -B /skills/weekly-skill/scripts/f26_workbench.py finalize --input /input --work /app/work --out /app/output"
+  stage3_finalize: "python3 -B /skills/weekly-skill/scripts/f26_workbench.py finalize --autofix --input /input --work /app/work --out /app/output"
   subcommands:
     - probe
     - compose-fallback
@@ -57,8 +58,8 @@ optional_dependencies:
     - rsvg-convert
     - tesseract
 guardrails:
-  - "第 1 轮 probe 仅提取画幅几何与完整术语表并标记 status='partial'，绝不首轮涂抹位图"
-  - "第 2 轮在容器具备原生图像编辑工具时强制优先调用，仅无生图工具或矢量 SVG 时回退 compose-fallback"
-  - "第 3 轮 finalize 校验 300 DPI 纯白底 RGB 非空白图、术语/OCR 核验与 SHA-256 报告并触发自然停机"
+  - "步骤 1 probe 提取画幅、词表与局部掩码并即时交付 300 DPI 纯白底 RGB 完整基线与 status='success' 的 result.json"
+  - "步骤 2 在容器具备原生图像编辑工具时优先调用精修画布，纯命令行或矢量场景按需微调精简指令"
+  - "步骤 3 finalize --autofix 无损融合原生画布/指令、锁定框外像素零漂移并在补充缺损时完整保留首轮基线"
   - "纯 UTF-8 洁净文本技能包，零二进制、零字节码缓存、零宿主路径与凭证字面量"
   - "顶层 try/except 防护保障缺损/空/损坏输入均以退出码 0 诚实交付 insufficient_input"

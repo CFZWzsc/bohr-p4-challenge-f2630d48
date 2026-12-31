@@ -2,7 +2,7 @@
 
 ## 1. 输入拓扑与沙箱同级发现
 
-`scripts/f26_core/f26_probe_stage.py` 中的 `resolve_case_source` 自动适配五类常见输入布局，无需代理执行 `ls` 或 `find` 探路：
+`scripts/f26_core/f26_probe_stage.py` 中的 `resolve_case_source` 自动适配五类常见输入布局，一步定位全部输入素材：
 1. `/input/case.json` 或显式 `--input <file>`；
 2. `/input/input.json`（含目录下直接放置 `input.json`）；
 3. `environment/cases/<CASE>/input.json` 或 `case.json`；
@@ -11,9 +11,9 @@
 
 ## 2. 三阶段产物与多形态 `output_contract` 对齐
 
-- **第 1 轮 `probe`**：写入 `/app/work/f26_term_table.json`、`/app/work/f26_probe_brief.md`（`<= 4,400 B`）及显式非终态 `/app/output/result.json`（`status="partial"`）。
-- **第 2 轮原生生图 / `compose-fallback`**：暂存高分辨率成图至 `/app/work/f26_native_canvas.png`（矢量任务同步暂存 `/app/work/f26_vector_canvas.svg`），并在回退路径写入 `/app/work/f26_fallback_trace.json`。
-- **第 3 轮 `finalize`**：产出 `300 DPI` 纯白底 `RGB` 非空白 `figure.png`、零重叠 `figure.svg`、并排对照 `before_after.png`、`labels_check.json`、可选 OCR 抽检记录 `/app/work/f26_ocr_audit.json`、带实测 SHA-256 的 `changes.md`，以及严格对齐 `output_contract`（支持路径对象型、扁平描述型与嵌套信封型 `status.enum`）且紧凑在 `100..18,500 B` 内的终态 `result.json`（`status="success"` 或 `"answered"`）。
+- **步骤 1 `probe`**：写入 `/app/work/f26_term_table.json`、`/app/work/f26_probe_brief.md`（`<= 4,400 B`）与局部编辑掩码 `/app/work/f26_edit_mask.png`，并直接产出 300 DPI 纯白底 RGB 基线 `figure.png`、`figure.svg`、`before_after.png`、`labels_check.json`、`changes.md` 及终态合规 `/app/output/result.json`（`status="success"` 或契约枚举 `"answered"`）。
+- **步骤 2 原生生图优先 / 按需指令微调**：原生图像编辑将成图保存至 `/app/work/f26_native_canvas.png`；纯命令行或矢量微调可写出精简 `/app/work/f26_edit_directive.json`（`<= 8,000 B`）并由 `compose-fallback` 或 `finalize --autofix` 融合。
+- **步骤 3 `finalize --autofix`**：无损融合升级画布或修订指令（同画幅局部修订锁定非目标区像素零漂移），并在 `/app/work/*` 补充缺失或损坏时完整保留步骤 1 基线成品；持续核验 `300 DPI` 纯白底 `RGB` 非空白 `figure.png`、零重叠 `figure.svg`、并排对照 `before_after.png`、`labels_check.json`、可选 OCR 记录 `/app/work/f26_ocr_audit.json`、带实测 SHA-256 的 `changes.md`，以及严格对齐 `output_contract` 且紧凑在 `100..18,500 B` 内的终态 `result.json`（`status="success"` 或 `"answered"`）。
 
 ## 3. 三态异常安全降级
 

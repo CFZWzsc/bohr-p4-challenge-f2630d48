@@ -12,6 +12,6 @@
 3. **期刊级清晰排版**：保持无衬线体字号层级协调、行距 `>= 1.24`、深浅底纹对比度 `>= 4.5:1`，杜绝文字重叠、越界截断与乱码。
 4. **非目标视觉保真**：声明原样保留全部非目标科学曲线、解剖/器件插画、配色、连接箭头及原始画布边距，严禁添加黑边或多余外框。
 
-## 3. 回退模式触发条件与终审接入
+## 3. 回退模式触发条件与无损终审接入
 
-仅当当前运行容器未挂载任何原生图像编辑工具（例如纯命令行与文件沙箱）或输入底图为矢量 `.svg` 时，才写入精简 `/app/work/f26_edit_directive.json`（严格 `<= 10,500 B`）并调用 `/skills/weekly-skill/scripts/f26_workbench.py compose-fallback --input /input --work /app/work --out /app/output`。终审命令 `finalize` 将统一接管 `/app/work/f26_native_canvas.png`，自动完成纯白底 `#FFFFFF` `RGB` 压平、异常暗边裁除、`300 DPI` 写入与非空白硬检。
+步骤 1 `probe` 已同步输出编辑掩码 `/app/work/f26_edit_mask.png` 与 300 DPI RGB 基线成品。若运行环境未挂载原生图像编辑工具或输入为矢量 `.svg`，可按需写入精简 `/app/work/f26_edit_directive.json`（严格 `<= 10,500 B`）并调用 `/skills/weekly-skill/scripts/f26_workbench.py compose-fallback --input /input --work /app/work --out /app/output`（或直接运行 `finalize --autofix` 自动融合）。终审命令 `/skills/weekly-skill/scripts/f26_workbench.py finalize --autofix --input /input --work /app/work --out /app/output` 将统一接管 `/app/work/f26_native_canvas.png`，自动完成纯白底 `#FFFFFF` `RGB` 压平、异常暗边裁除、同画幅框外像素锁零漂移、`300 DPI` 写入与非空白硬检；若补充文件缺失或损坏，则无损保留步骤 1 基线交付。

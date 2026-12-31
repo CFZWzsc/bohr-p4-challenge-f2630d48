@@ -37,6 +37,7 @@ from .f26_records import (
     LangTarget,
     ProbeSnapshot,
     clamp_box,
+    file_sha256,
     load_json_safe,
     save_json_utf8,
     save_text_utf8,
@@ -1029,6 +1030,8 @@ class FallbackComposer:
             for rid, base in base_by_id.items():
                 if rid not in seen_ids:
                     merged.append(base)
+            if not merged:
+                merged = list(snap.directives)
         else:
             merged = list(snap.directives)
 
@@ -1098,11 +1101,15 @@ class FallbackComposer:
                 method = "insufficient_input"
                 items = []
 
+        dir_file = work_dir / WORK_DIRECTIVE_NAME
+        staged_ok = bool(res.get("ok", False)) and native_canvas.is_file()
         trace_doc = {
             "case_id": snap.case_id,
             "method_used": method,
             "directive_source": src_mode,
             "canvas_path": WORK_NATIVE_CANVAS_NAME,
+            "canvas_sha256": file_sha256(native_canvas) if native_canvas.is_file() else None,
+            "directive_sha256": file_sha256(dir_file) if dir_file.is_file() else None,
             "vector_path": WORK_VECTOR_CANVAS_NAME if vec_canvas.is_file() else None,
             "items": items,
             "kept_items": kept_items,
@@ -1110,13 +1117,13 @@ class FallbackComposer:
         }
         save_json_utf8(work_dir / WORK_FALLBACK_LOG_NAME, trace_doc)
         return {
-            "ok": bool(res.get("ok", False)) and native_canvas.is_file(),
-            "status": "partial",
+            "ok": staged_ok,
+            "status": "success" if staged_ok else "insufficient_input",
             "stop_recommended": False,
             "case_id": snap.case_id,
             "method_used": method,
             "directive_source": src_mode,
             "applied_items": len(items),
             "canvas_staged": f"/app/work/{WORK_NATIVE_CANVAS_NAME}",
-            "next_action": "Run `finalize --input /input --work /app/work --out /app/output` now to audit and deliver final outputs.",
+            "next_action": "Run `python3 -B /skills/weekly-skill/scripts/f26_workbench.py finalize --autofix --input /input --work /app/work --out /app/output` to audit and deliver final outputs.",
         }

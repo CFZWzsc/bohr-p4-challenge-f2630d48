@@ -21,6 +21,7 @@ from .f26_records import (
     BRIEF_BYTE_CAP,
     HAN_CHAR_PATTERN,
     WORK_DIRECTIVE_NAME,
+    WORK_EDIT_MASK_NAME,
     WORK_NATIVE_CANVAS_NAME,
     WORK_PROBE_BRIEF_NAME,
     WORK_TERM_TABLE_NAME,
@@ -190,50 +191,57 @@ def run_verification_suite(cli_runner: Callable[[List[str]], int]) -> Dict[str, 
     with tempfile.TemporaryDirectory(prefix="f26_verify_") as td:
         root = Path(td)
 
-        # V01 + V02: Turn-1 partial probe + Turn-2 fallback + Turn-3 finalize on g04_terms_zh
+        # V01: Standalone Turn-1 probe (0 LLM turns) delivers complete 300 DPI RGB baseline + brief + mask
         c1 = _draw_terms_zh_fixture(root / "v01_in")
         w1, o1 = root / "v01_w", root / "v01_o"
         p1 = prober.run(c1, w1, o1)
         res1_t1 = json.loads((o1 / "result.json").read_text(encoding="utf-8"))
+        lchk1_t1 = json.loads((o1 / "labels_check.json").read_text(encoding="utf-8"))
         tt1 = json.loads((w1 / WORK_TERM_TABLE_NAME).read_text(encoding="utf-8"))
+        chg1_t1 = (o1 / "changes.md").read_text(encoding="utf-8")
+        fig1_q = inspect_png_quality(o1 / "figure.png")
         brief1_b = (w1 / WORK_PROBE_BRIEF_NAME).stat().st_size
+        stray_ticks = [it["object"] for it in lchk1_t1["items"] if "`" in str(it.get("object") or "")]
+        kept_set = {it["before"] for it in lchk1_t1["items"] if it["action"] == "kept"}
         v01_ok = (
-            p1["status"] == "partial" and p1["stop_recommended"] is False
-            and res1_t1["status"] == "partial" and not (o1 / "figure.png").exists()
-            and len(tt1["directives"]) == 8 and set(tt1["keep_terms"]) == {"CNN", "GPU", "DICOM", "MRI", "3D Dice"}
-            and brief1_b <= BRIEF_BYTE_CAP
+            p1["ok"] is True and p1["status"] == "success" and p1["baseline_ready"] is True
+            and res1_t1["status"] == "success" and fig1_q["png_300dpi_rgb_nonblank_ok"] is True
+            and (w1 / WORK_EDIT_MASK_NAME).is_file() and (o1 / "before_after.png").is_file()
+            and file_sha256(o1 / "figure.png") in chg1_t1
+            and lchk1_t1["visual_audit"].get("outside_rect_changed_pixels") == 0
+            and len(tt1["directives"]) == 8 and lchk1_t1["summary"]["translated"] == 8 and lchk1_t1["summary"]["kept"] == 5
+            and kept_set == {"CNN", "GPU", "DICOM", "MRI", "3D Dice"}
+            and lchk1_t1["terms_audit"]["coverage_ratio"] == 1.0 and not stray_ticks
+            and brief1_b <= BRIEF_BYTE_CAP and 100 <= (o1 / "result.json").stat().st_size <= 20500
         )
-        results.append({"test": "v01_turn1_probe_partial_terms_zh", "pass": v01_ok, "brief_bytes": brief1_b})
+        results.append({"test": "v01_turn1_complete_baseline_terms_zh", "pass": v01_ok, "brief_bytes": brief1_b})
 
-        # Turn-2 directive JSON + compose-fallback + Turn-3 finalize
+        # V02: Turn-2 directive merge + lossless finalize --autofix fallback (missing & corrupt work supplements)
         save_json_utf8(w1 / WORK_DIRECTIVE_NAME, {"mode": "fallback", "directives": tt1["directives"], "kept_items": tt1["kept_items"]})
         snap1, _ = prober.inspect_case(c1, w1, o1)
         fb1 = composer.run(snap1, w1, o1)
-        fn1 = finalizer.run(c1, w1, o1)
-        lchk1 = json.loads((o1 / "labels_check.json").read_text(encoding="utf-8"))
+        rc_fin_ok = cli_runner(["finalize", "--autofix", "--input", str(c1), "--work", str(w1), "--out", str(o1)])
+        (w1 / WORK_DIRECTIVE_NAME).unlink(missing_ok=True)
+        rc_fin_miss = cli_runner(["finalize", "--autofix", "--input", str(c1), "--work", str(w1), "--out", str(o1)])
+        save_text_utf8(w1 / WORK_DIRECTIVE_NAME, '{"broken": [')
+        (w1 / WORK_NATIVE_CANVAS_NAME).write_bytes(b"CORRUPT_PNG_BYTES")
+        rc_fin_bad = cli_runner(["finalize", "--autofix", "--input", str(c1), "--work", str(w1), "--out", str(o1)])
         res1 = json.loads((o1 / "result.json").read_text(encoding="utf-8"))
-        chg1 = (o1 / "changes.md").read_text(encoding="utf-8")
-        fig1_q = inspect_png_quality(o1 / "figure.png")
-        stray_ticks = [it["object"] for it in lchk1["items"] if "`" in str(it.get("object") or "")]
-        kept_set = {it["before"] for it in lchk1["items"] if it["action"] == "kept"}
+        lchk1 = json.loads((o1 / "labels_check.json").read_text(encoding="utf-8"))
+        fig1_after = inspect_png_quality(o1 / "figure.png")
         v02_ok = (
-            fb1["ok"] is True and fn1["ok"] is True and fn1["stop_recommended"] is True
-            and res1["status"] == "success" and fig1_q["png_300dpi_rgb_nonblank_ok"] is True
-            and (o1 / "before_after.png").is_file() and file_sha256(o1 / "figure.png") in chg1
+            fb1["ok"] is True and fb1["status"] == "success"
+            and all(rc == 0 for rc in (rc_fin_ok, rc_fin_miss, rc_fin_bad))
+            and res1["status"] == "success" and fig1_after["png_300dpi_rgb_nonblank_ok"] is True
             and lchk1["summary"]["translated"] == 8 and lchk1["summary"]["kept"] == 5
-            and kept_set == {"CNN", "GPU", "DICOM", "MRI", "3D Dice"}
-            and lchk1["terms_audit"]["coverage_ratio"] == 1.0 and not stray_ticks
             and 100 <= (o1 / "result.json").stat().st_size <= 20500
         )
-        results.append({"test": "v02_terms_zh_fallback_and_finalize", "pass": v02_ok, "summary": lchk1["summary"]})
+        results.append({"test": "v02_terms_zh_lossless_finalize_autofix", "pass": v02_ok, "summary": lchk1["summary"]})
 
-        # V03: Localized EN lock + gradient restore + symbols + delete + pixel preservation + sequential changes.md
+        # V03: Standalone Turn-1 EN lock + gradient restore + symbols + delete + pixel preservation + sequential changes.md
         c3 = _draw_localized_en_fixture(root / "v03_in")
         w3, o3 = root / "v03_w", root / "v03_o"
-        prober.run(c3, w3, o3)
-        snap3, _ = prober.inspect_case(c3, w3, o3)
-        composer.run(snap3, w3, o3)
-        fn3 = finalizer.run(c3, w3, o3)
+        p3 = prober.run(c3, w3, o3)
         lchk3_raw = (o3 / "labels_check.json").read_text(encoding="utf-8")
         lchk3 = json.loads(lchk3_raw)
         chg3 = (o3 / "changes.md").read_text(encoding="utf-8")
@@ -241,7 +249,7 @@ def run_verification_suite(cli_runner: Callable[[List[str]], int]) -> Dict[str, 
         svg3 = lchk3.get("svg_audit") or {}
         kept_curve = next((it for it in lchk3["items"] if it["action"] == "kept" and "curve" in it["object"].lower()), {})
         v03_ok = (
-            fn3["ok"] is True and fn3["status"] == "success"
+            p3["ok"] is True and p3["status"] == "success"
             and vis3.get("png_300dpi_rgb_nonblank_ok") is True
             and vis3.get("base_size") == [1600, 800] and vis3.get("exact_size_matched") is True
             and vis3.get("outside_rect_changed_pixels") == 0
@@ -260,16 +268,14 @@ def run_verification_suite(cli_runner: Callable[[List[str]], int]) -> Dict[str, 
         # V04: Bilingual SVG surgical edit + zero overlap + figure_svg contract
         c4 = _draw_bilingual_svg_fixture(root / "v04_in")
         w4, o4 = root / "v04_w", root / "v04_o"
-        prober.run(c4, w4, o4)
-        snap4, _ = prober.inspect_case(c4, w4, o4)
-        composer.run(snap4, w4, o4)
-        fn4 = finalizer.run(c4, w4, o4)
+        p4 = prober.run(c4, w4, o4)
+        fn4 = finalizer.run(c4, w4, o4, autofix=True)
         svg4_xml = (o4 / "figure.svg").read_text(encoding="utf-8")
         svg4_chk = SvgSurgicalEngine.audit_svg_file(o4 / "figure.svg")
         res4 = json.loads((o4 / "result.json").read_text(encoding="utf-8"))
         lchk4 = json.loads((o4 / "labels_check.json").read_text(encoding="utf-8"))
         v04_ok = (
-            fn4["ok"] is True and res4["status"] == "success"
+            p4["ok"] is True and fn4["ok"] is True and res4["status"] == "success"
             and res4.get("figure_svg") == {"type": "path", "value": "figure.svg"}
             and 'id="panel_a"' in svg4_xml and lchk4["summary"]["deleted"] == 1
             and "电催化剂活化" in svg4_xml and "ΔG = -12.4" in svg4_xml and "Internal Draft" not in svg4_xml
@@ -278,7 +284,7 @@ def run_verification_suite(cli_runner: Callable[[List[str]], int]) -> Dict[str, 
         )
         results.append({"test": "v04_bilingual_svg_zero_overlap", "pass": v04_ok, "overlaps": svg4_chk["overlap_pairs"]})
 
-        # V05: Native canvas ingestion (RGBA + 72 DPI + dark bar -> 300 DPI #FFFFFF RGB + native_image_edit)
+        # V05: Native canvas ingestion (dark-bar trim + same-size outside-rect pixel lock == 0)
         w5, o5 = root / "v05_w", root / "v05_o"
         prober.run(c3, w5, o5)
         nat = Image.new("RGBA", (1200, 640), (0, 0, 0, 255))
@@ -287,13 +293,26 @@ def run_verification_suite(cli_runner: Callable[[List[str]], int]) -> Dict[str, 
         ndr.rectangle([80, 120, 520, 300], fill=(230, 244, 252, 255), outline=(27, 79, 114, 255), width=3)
         ndr.text((120, 195), "MMPs Activation Module", fill=(20, 28, 40, 255))
         nat.save(w5 / WORK_NATIVE_CANVAS_NAME, format="PNG", dpi=(72, 72))
-        fn5 = finalizer.run(c3, w5, o5)
+        fn5 = finalizer.run(c3, w5, o5, autofix=True)
         q5 = inspect_png_quality(o5 / "figure.png")
+
+        w5b, o5b = root / "v05b_w", root / "v05b_o"
+        prober.run(c3, w5b, o5b)
+        with Image.open(root / "v03_in" / "original.png") as orig_im:
+            nat_same = orig_im.convert("RGB")
+        ns_dr = ImageDraw.Draw(nat_same)
+        ns_dr.rectangle([10, 760, 120, 790], fill=(255, 0, 0))
+        ns_dr.rectangle([100, 240, 450, 295], fill=(238, 244, 252))
+        nat_same.save(w5b / WORK_NATIVE_CANVAS_NAME, format="PNG", dpi=(150, 150))
+        fn5b = finalizer.run(c3, w5b, o5b, autofix=True)
+        lchk5b = json.loads((o5b / "labels_check.json").read_text(encoding="utf-8"))
         v05_ok = (
             fn5["ok"] is True and fn5["method_used"] == "native_image_edit"
             and q5["png_300dpi_rgb_nonblank_ok"] is True and q5["size"][1] < 640
+            and fn5b["ok"] is True and fn5b["method_used"] == "native_image_edit"
+            and (lchk5b.get("visual_audit") or {}).get("outside_rect_changed_pixels") == 0
         )
-        results.append({"test": "v05_native_canvas_ingest_and_trim", "pass": v05_ok, "size": q5.get("size")})
+        results.append({"test": "v05_native_canvas_trim_and_outside_lock", "pass": v05_ok, "size": q5.get("size")})
 
         # V06: All 4 topologies + sibling sandbox work_dir.parent.parent / "input"
         t_a, t_b, t_c, t_d = root / "tp_a", root / "tp_b", root / "tp_c", root / "tp_d"
@@ -362,12 +381,17 @@ def run_verification_suite(cli_runner: Callable[[List[str]], int]) -> Dict[str, 
         env_ok = (
             not is_credible_imggen_env("ANTIGRAVITY_IMAGE_DIR", "/tmp")
             and not is_credible_imggen_env("FLUX_MODEL_PATH", "/models")
+            and is_credible_imggen_env("GEMINI_API_KEY", "demo_value")
+            and is_credible_imggen_env("GOOGLE_API_KEY", "demo_value")
+            and is_credible_imggen_env("OPENAI_API_KEY", "demo_value")
+            and is_credible_imggen_env("BOHR_IMGGEN_KEY", "demo_value")
+            and is_credible_imggen_env("IMAGE_GEN_MODEL", "demo_value")
             and is_credible_imggen_env("FLUX_API_KEY", "demo_value")
             and not hardcoded_hits
         )
         results.append({"test": "v08_dynamic_env_and_zero_hardcoded_false", "pass": env_ok, "hits": hardcoded_hits})
 
-        # V09: Envelope status enum ("answered") & atomic decimal wrapping
+        # V09: Envelope status enum ("answered") on standalone Turn-1 probe & atomic decimal wrapping
         env_in = root / "v09_in"
         c9 = _draw_localized_en_fixture(env_in)
         c9_obj = json.loads(c9.read_text(encoding="utf-8"))
@@ -380,11 +404,11 @@ def run_verification_suite(cli_runner: Callable[[List[str]], int]) -> Dict[str, 
         }
         save_json_utf8(c9, c9_obj)
         w9, o9 = root / "v09_w", root / "v09_o"
-        prober.run(c9, w9, o9)
-        fn9 = finalizer.run(c9, w9, o9)
+        p9 = prober.run(c9, w9, o9)
+        fn9 = finalizer.run(c9, w9, o9, autofix=True)
         wrapped = atomic_wrap_lines("ΔG = -14.8 kJ·mol⁻¹, 85 °C, 1640 cm⁻¹, p = 0.05", 160.0, lambda s: float(len(s) * 9))
         decimal_intact = any("p = 0.05" in ln for ln in wrapped) and any("1640 cm⁻¹" in ln for ln in wrapped)
-        v09_ok = fn9["ok"] is True and fn9["status"] == "answered" and decimal_intact
+        v09_ok = p9["ok"] is True and p9["status"] == "answered" and fn9["ok"] is True and fn9["status"] == "answered" and decimal_intact
         results.append({"test": "v09_envelope_enum_and_atomic_wrap", "pass": v09_ok, "status": fn9["status"]})
 
         # V10: Cross-platform font_audit provenance (no cambria.ttc math_font, rich measured metrics)
